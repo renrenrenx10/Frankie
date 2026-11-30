@@ -2824,9 +2824,42 @@ async function wFetch(url) {
     headers: { Authorization: 'Bearer ' + token },
   });
   if (r.status === 401) throw new Error('Member session expired — sign in again');
-  if (!r.ok) return '';
+  /* The Worker mirrors the upstream status since 30 Nov 2026. Before that every
+     failure arrived as an empty string, so a bot block, a dead address and a
+     page that renders in the browser were indistinguishable here — which is why
+     the "nothing came back" panel had to hedge between all three. Carry the
+     status up so the caller can say which it was. */
+  if (!r.ok) {
+    const d = await r.json().catch(() => null);
+    const e = new Error(str(d?.error) || ('HTTP ' + r.status));
+    e.httpStatus = r.status;
+    e.detail = str(d?.detail);
+    throw e;
+  }
   const d = await r.json().catch(() => null);
   return (d && typeof d.text === 'string') ? d.text : '';
+}
+
+/* Which of the three it was. The home page is what decides: a 404 on
+   /about-us means nothing, because SUB_PAGES is a guess at the paths a site
+   might have, not a list of pages known to exist. */
+function scrapeFailureReason(failures, loaded) {
+  const home    = failures.find(f => f.isHome);
+  const blocked = failures.find(f => [401, 403, 429].includes(f.status));
+  if (home && home.httpStatus === 502)
+    return 'The site could not be reached at all — it timed out, or the address does not resolve.'
+         + (home.detail ? ' The Worker reported: ' + esc(home.detail) + '.' : '')
+         + ' Worth checking the website on this record is right.';
+  if (blocked)
+    return `The site refused the request (HTTP ${blocked.status}). That is a bot block rather than an empty site, `
+         + 'so the text is there if you open it yourself.';
+  if (home && home.status)
+    return `The home page returned HTTP ${home.status}, so there was nothing to read. `
+         + 'Worth checking the website on this record is right.';
+  if (!loaded && failures.length)
+    return `Every address tried failed (HTTP ${failures.map(f => f.status).filter(Boolean).join(', ') || 'no response'}).`;
+  return 'The pages loaded but returned almost no text. That usually means the site renders in the '
+       + 'browser rather than on the server. Worth opening it yourself.';
 }
 
 async function wClaude(prompt, maxTokens = 1200) {
@@ -2946,17 +2979,28 @@ async function gatherSiteText(website, onStep) {
   try { root = new URL(base); } catch { throw new Error('That website address is not valid'); }
   const seen = new Set();
   const parts = [];
+  const failures = [];
+  let loaded = 0;
   for (const p of SUB_PAGES) {
     const u = root.origin + (p || root.pathname || '/');
     if (seen.has(u)) continue;
     seen.add(u);
     onStep && onStep(u);
     let t = '';
-    try { t = await wFetch(u); } catch (e) { if (/session/i.test(e.message)) throw e; }
+    try { t = await wFetch(u); loaded++; }
+    catch (e) {
+      if (/session/i.test(e.message)) throw e;
+      /* status is the upstream's; httpStatus is the Worker's own, which is the
+         same number except on a 502, where the Worker could not reach the site
+         at all. Keeping both apart is what lets the message say which. */
+      failures.push({ url: u, isHome: p === '', httpStatus: e.httpStatus || null,
+                      status: e.httpStatus === 502 ? null : (e.httpStatus || null),
+                      detail: e.detail || '' });
+    }
     if (t && t.length >= MIN_USEFUL_CHARS) parts.push(t);
     if (parts.join(' ').length > 40000) break;
   }
-  return parts.join('\n\n');
+  return { text: parts.join('\n\n'), failures, loaded };
 }
 
 async function startScrape() {
@@ -2980,13 +3024,12 @@ async function startScrape() {
 
   try {
     step(c.Website);
-    const text = await gatherSiteText(c.Website, step);
+    const { text, failures, loaded } = await gatherSiteText(c.Website, step);
 
     if (!text || text.length < MIN_USEFUL_CHARS) {
       body.innerHTML = `<h2>Nothing usable came back</h2>
         <p style="font-size:12.5px;color:#2b3b4e;line-height:1.6;margin-top:9px">
-          The site returned almost no text. That usually means it renders in the browser
-          rather than on the server, or it refused the request. Worth opening it yourself.</p>
+          ${scrapeFailureReason(failures, loaded)}</p>
         <div style="margin-top:13px;display:flex;gap:7px">
           <a class="btn btn-outline btn-sm" href="${esc(/^https?:/i.test(c.Website) ? c.Website : 'https://' + c.Website)}"
              target="_blank" rel="noopener">Open the site</a>
