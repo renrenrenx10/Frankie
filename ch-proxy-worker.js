@@ -186,10 +186,20 @@ export default {
       try {
         resp = await fetch(target, {
           headers: { 'User-Agent': 'Mozilla/5.0 (compatible; FrankieBot/1.0)', 'Accept': 'text/html,text/plain,*/*' },
+          signal: AbortSignal.timeout(20000),
         });
       } catch (e) {
         return new Response(JSON.stringify({ error: 'Fetch failed', detail: e.message }), {
           status: 502, headers: { 'Content-Type': 'application/json', ...corsHeaders() },
+        });
+      }
+      if (!resp.ok) {
+        // Same reasoning as the /rss route above: pass the real upstream status
+        // through so the caller can tell a 403/404/500 apart from a thin page.
+        // Without this, every failure arrived as a 200 with the error page's text
+        // in it, and callers had to guess from the body length.
+        return new Response(JSON.stringify({ error: 'Upstream ' + resp.status, url: target }), {
+          status: resp.status, headers: { 'Content-Type': 'application/json', ...corsHeaders() },
         });
       }
       const text = await resp.text();
@@ -377,6 +387,7 @@ async function handleBlob(request, url, env) {
   const blobUrl = `${base}${remainder}?${combinedQuery}`;
 
   const method = request.method;
+  /** @type {Record<string, string>} */
   const headers = {};
   const ct = request.headers.get('Content-Type');
   if (ct) headers['Content-Type'] = ct;
@@ -393,9 +404,16 @@ async function handleBlob(request, url, env) {
   // Streaming has no such cap.
   const body = (method === 'PUT' || method === 'POST') ? request.body : undefined;
 
+  // `duplex: 'half'` is required by the fetch spec (and by undici in Node) when the
+  // body is a stream, but Cloudflare's own RequestInit type doesn't declare it — the
+  // Workers runtime streams request bodies without it. Kept at runtime because it is
+  // inert there, and typed as `any` so the editor stops flagging an unknown property.
+  /** @type {any} */
+  const init = { method, headers, body, duplex: body ? 'half' : undefined };
+
   let response;
   try {
-    response = await fetch(blobUrl, { method, headers, body, duplex: body ? 'half' : undefined });
+    response = await fetch(blobUrl, init);
   } catch (err) {
     return new Response(JSON.stringify({ error: 'Blob request failed', detail: err.message }), {
       status: 502, headers: { 'Content-Type': 'application/json', ...corsHeaders() },
