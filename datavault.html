@@ -156,6 +156,30 @@ main { flex:1; min-width:0; overflow-y:auto; }
 .as-f4n.journey { background:#ece9fa; color:#4a378f; }
 .as-f4n.lapsed { background:#f3f7fb; color:var(--faint); outline:1px dashed #c3ccd6; outline-offset:-1px; }
 
+/* ── Assessing band: the SCRL component carried across search and record ─── */
+.ab { display:flex; flex-wrap:wrap; align-items:center; gap:13px; padding:10px 24px;
+      background:#fdf6e8; border-bottom:2px solid #c7962f; }
+.ab svg { flex:0 0 auto; width:19px; height:19px; fill:none; stroke:#8a5a07; stroke-width:2; }
+.ab-k { font-size:10.5px; letter-spacing:.09em; text-transform:uppercase; color:#8a5a07; font-weight:700; }
+.asec { background:#fffdf8; border:2px solid #c7962f; border-radius:var(--radius); padding:14px 15px; }
+.facets .fcheck { display:flex; align-items:flex-start; gap:8px; font-size:12px; color:#c6d9e8;
+                  line-height:1.4; margin-bottom:7px; cursor:pointer; }
+.facets .fcheck input { width:15px; height:15px; margin-top:1px; flex:0 0 auto; }
+.facets .fnote { font-size:11.5px; color:#8fb6d4; line-height:1.5; margin:0 0 12px; }
+.cocard-foot { display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+               margin-top:10px; padding-top:10px; border-top:1px solid #eef2f6; }
+.ragbtns { display:flex; gap:5px; }
+.ragbtn { flex:1; background:#fff; border:1px solid var(--line); border-radius:6px; padding:7px 0;
+          font-size:12.5px; font-weight:600; cursor:pointer; color:var(--muted); }
+.ragbtn.Green { color:#076049; } .ragbtn.Amber { color:#7a4f06; }
+.ragbtn.Red   { color:#8f2525; } .ragbtn.Grey  { color:#3d5266; }
+.ragbtn[aria-pressed="true"] { border-width:2px; font-weight:700; }
+.ragbtn.Green[aria-pressed="true"] { background:var(--okbg);   border-color:#1d9e75; }
+.ragbtn.Amber[aria-pressed="true"] { background:var(--warnbg); border-color:#d98f0a; }
+.ragbtn.Red[aria-pressed="true"]   { background:var(--badbg);  border-color:#c0392b; }
+.ragbtn.Grey[aria-pressed="true"]  { background:#e4e9ef;       border-color:#8a97a8; }
+.chip.match { background:#e5f4fa; color:#15698c; font-weight:600; }
+
 table.tbl { width:100%; border-collapse:collapse; }
 .tbl th { padding:8px 10px; font-size:10px; letter-spacing:.08em; text-transform:uppercase;
           color:var(--muted); font-weight:700; text-align:left; border-bottom:1px solid var(--line); }
@@ -415,6 +439,7 @@ button.copill:hover { border-color:currentColor; }
       </div>
     </div>
 
+    <div class="ab" id="s-assessband" style="display:none"></div>
     <div class="statstrip" id="s-stats"></div>
 
     <div class="splitpane">
@@ -462,6 +487,8 @@ button.copill:hover { border-color:currentColor; }
         <button class="btn btn-outline btn-sm" style="color:#c6d9e8;border-color:#3d5a76;padding:7px 14px;font-size:12.5px" onclick="openInRolodex()">Rolodex</button>
       </div>
     </div>
+
+    <div class="ab" id="c-assessband" style="display:none"></div>
 
     <div style="display:flex;flex-wrap:wrap;gap:16px;padding:16px 24px 32px;align-items:flex-start">
 
@@ -602,6 +629,8 @@ button.copill:hover { border-color:currentColor; }
 
       <aside style="flex:1 1 282px;min-width:252px;display:flex;flex-direction:column;gap:13px">
 
+        <div id="c-assesspanel" style="display:none"></div>
+
         <section class="card">
           <h2 class="h2">Record completeness</h2>
           <div style="display:flex;align-items:center;gap:13px;margin-bottom:12px">
@@ -741,6 +770,7 @@ button.copill:hover { border-color:currentColor; }
               <input id="sd-as-q" type="search" style="width:100%;box-sizing:border-box;margin-bottom:10px"
                      placeholder="Search firms by name, town or capability" oninput="debouncedAssessSearch()">
               <div id="sd-as-scope" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:11px;align-items:center"></div>
+              <div id="sd-as-wholevault" style="margin-bottom:11px"></div>
               <div id="sd-as-results"></div>
               <p class="as-note">Adding a firm here writes the SCRL row and the component link together, so this screen cannot leave a firm on the SCRL with nothing against it.</p>
             </div>
@@ -1146,6 +1176,10 @@ const state = {
      chips are narrowing its add-a-firm search. A Set, cleared on every
      component change so a filter never silently follows you. */
   assessComponent: null, assessScope: new Set(),
+  /* The component being assessed, carried across the search and company
+     screens so a record can be read without losing the place. Null when
+     not assessing; assessRag is the company panel's RAG choice. */
+  assessing: null, assessRag: '',
   searchResults: [], searchUncapped: false, selectedCardId: null,
   /* The four tag facets hold arrays and combine with AND, so "forging" plus
      "machining" means a firm that does both. F4N is one of three mutually
@@ -1278,6 +1312,8 @@ function navigate(screen, params = {}, pushHistory = true) {
   if (screen === 'scrlDetail')    renderSCRLDetail(params.scrl || state.selectedSCRL);
   if (screen === 'scrlOverview')  renderScrlOverview();
   if (screen === 'report')        renderReport();
+  renderAssessBand();
+  if (screen === 'company')       renderAssessPanel();
 }
 
 function navigateBack() {
@@ -1749,7 +1785,7 @@ function renderFacets() {
     `<button class="mm ${f.mode === key ? 'on' : ''}" onclick="setMatchMode('${key}')"
        aria-pressed="${f.mode === key}">${label}</button>`;
 
-  el.innerHTML =
+  el.innerHTML = assessFacetBlock() +
     `<div class="matchmode">
        <span class="mmlabel">Match</span>
        <span class="mmgroup">${modeBtn('all','All')}${modeBtn('any','Any')}</span>
@@ -1864,6 +1900,7 @@ function applySearchFilters() {
       if (f.mode === 'any' ? !sel.some(hit) : !sel.every(hit)) return false;
     }
     if (f.f4n   && f4nState(c) !== f.f4n) return false;
+    if (hideByAssessing(c)) return false;
     return true;
   });
 
@@ -1909,6 +1946,7 @@ function renderCards() {
 
     const pct = completeness(c, tagsReady ? tagCountsFor(c) : null).pct;
     const loc = (c.City||'') + (c.City && c.County ? ', ' : '') + (c.County||'');
+    const foot = state.assessing ? assessCardFoot(c) : '';
     return `<div class="cocard ${state.selectedCardId === c.ID ? 'sel' : ''}" onclick="selectCard(${c.ID})">
       <div style="display:flex;align-items:baseline;gap:9px;flex-wrap:wrap">
         <span class="nm">${esc(c.Title) || '<span style="color:#b3291c">(no name)</span>'}</span>
@@ -1916,6 +1954,7 @@ function renderCards() {
         <span style="margin-left:auto;font-size:11.5px;font-weight:700;color:${completenessColour(pct)}">${pct}%</span>
       </div>
       ${pills.length ? `<div style="display:flex;flex-wrap:wrap;gap:5px;margin-top:7px">${pills.join('')}</div>` : ''}
+      ${foot}
     </div>`;
   }).join('') + (capped
     ? `<div class="empty-state">Showing the first ${RENDER_CAP} of ${results.length.toLocaleString()} &mdash; narrow the search, or
@@ -2512,9 +2551,16 @@ function renderTagList(containerId, items, nameField, removeFn) {
   const el = document.getElementById(containerId);
   if (!el) return;
   if (!items.length) { el.innerHTML = '<div class="empty-state">None</div>'; return; }
-  el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px">` + items.map(i =>
-    `<span class="chip">${esc(i[nameField])}<button title="Remove" onclick="${removeFn}(${i.ID})">&times;</button></span>`
-  ).join('') + `</div>`;
+  el.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px">` + items.map(i => {
+    /* While assessing, mark the tags the component's own firms also carry.
+       assessing.caps only ever holds capability names, so this is effectively
+       capability-only without needing a second code path. */
+    const nm  = str(i[nameField]);
+    const hit = !!state.assessing && state.assessing.caps.includes(nm);
+    return `<span class="chip${hit ? ' match' : ''}"${hit ? ' title="Also carried by firms already on the component being assessed"' : ''}>${esc(nm)}`
+      + (hit ? ' <span style="opacity:.7;font-size:10px">matches component</span>' : '')
+      + `<button title="Remove" onclick="${removeFn}(${i.ID})">&times;</button></span>`;
+  }).join('') + `</div>`;
 }
 
 /* idField matters: v1 wrote the lookup item's own ID alongside the name, and
@@ -3500,7 +3546,9 @@ function renderSCRLDetail(scrl) {
   setVal('sd-version', s.Version1); setVal('sd-assessdate', isoDate(s.AssessmentDate));
   state.scrlComponents = []; state.scrlCompanies = []; state.scrlCompanyComponents = [];
   state.selectedComponent = null; state.selectedSCRLCompanyRow = null;
-  state.assessComponent = null; state.assessScope = new Set();
+  state.assessComponent = (state.assessing && state.assessing.scrlId === s.ID)
+    ? state.assessing.componentId : null;
+  state.assessScope = new Set();
   document.getElementById('sd-firm-panel').style.display = 'none';
   renderAssess();
 }
@@ -3989,6 +4037,8 @@ function selectAssessComponent(id) {
 }
 
 function renderAssessMain() {
+  const wv = document.getElementById('sd-as-wholevault');
+  if (wv) wv.innerHTML = assessSearchWholeVaultLink();
   renderAssessComponentPanel();
   renderAssessFirms();
   renderAssessScope();
@@ -4104,6 +4154,13 @@ function renderAssessScope() {
     + `<button class="btn btn-outline btn-sm" id="sd-as-scope-clear" onclick="clearAssessScope()"
          style="display:${state.assessScope.size ? '' : 'none'}">Clear</button>`
     + '<span style="font-size:11.5px;color:var(--faint);margin-left:auto" title="No component-to-capability crosswalk exists; these come from the firms on this component">derived from this component, not a crosswalk</span>';
+}
+
+/* The canvas's "Search the whole vault →". Carries the component across so the
+   search and company screens can add straight back to it. */
+function assessSearchWholeVaultLink() {
+  if (String(state.assessComponent) === AS_SCRL_LEVEL) return '';
+  return '<button class="btn btn-outline btn-sm" onclick="startAssessing()">Search the whole vault &rarr;</button>';
 }
 
 function toggleAssessScope(name) {
@@ -4263,6 +4320,300 @@ function refreshAssessIfOpen() {
   renderAssessHeadline();
   renderAssessRail();
   renderAssessMain();
+}
+
+
+/* ══════════════════════════════════════════════════════════════════════════
+   ASSESSING CONTEXT — SearchInScrl.dc.html and CompanyInScrl.dc.html
+
+   Neither of those is a new screen, and CompanyInScrl says so in its own
+   margin: it is the standalone company record with an assessing band on top.
+   SearchInScrl is the search screen with the same band, a suggested-capability
+   rail and a per-result Add. So this is one context object and one band,
+   mounted on two screens that already exist.
+
+   What it is for, in ScrlDetail's words: searching the whole vault keeps the
+   component pinned, so a record can be read and a website checked without
+   losing what was being assessed.
+
+   Two parts of SearchInScrl are deliberately not built (both agreed 30 Nov):
+
+   1. "Add one the crosswalk missed", with a tick to save the capability back
+      to the component's crosswalk. There is no component-to-capability
+      crosswalk to save to — see assessScopeCaps() above. The suggested chips
+      here are the same derived ones the Assess tab shows, and the rail says
+      so rather than implying a crosswalk. Going wider is what the ordinary
+      filters below them are for.
+
+   2. "Record as a UK gap". A component with no firms is already shown as a
+      process gap on the Assess rail, and its RAG carries the assessment, so
+      the button would have been a second way to say the same thing — and a
+      new store to keep.
+
+   Every id here is the SharePoint ITEM id, the space SCRL_Companies.field_2
+   and SCRL_Company_Components.CompanyID_Ref key on. Capability names come from
+   tagIndex.caps, which keys on the CompanyID. companyTagKey() is the bridge.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+const AB_STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z"/></svg>';
+
+function startAssessing() {
+  if (!state.selectedSCRL?.ID) { toast('Open a SCRL first', 'warning'); return; }
+  const comp = state.scrlComponents.find(c => String(c.ID) === String(state.assessComponent));
+  if (!comp) { toast('Pick a component first', 'warning'); return; }
+  state.assessing = {
+    scrlId: state.selectedSCRL.ID, scrlTitle: str(state.selectedSCRL.Title),
+    componentId: comp.ID, componentTitle: str(comp.Title),
+    caps: assessScopeCaps().map(c => c.name),
+    hideComponent: true, hideScrl: false,
+  };
+  state.assessRag = '';
+  navigate('search');
+}
+
+function stopAssessing() {
+  state.assessing = null;
+  state.assessRag = '';
+  renderAssessBand();
+  if (state.screen === 'search')  { renderFacets(); applySearchFilters(); }
+  if (state.screen === 'company') renderAssessPanel();
+}
+
+function backToAssessing() {
+  const a = state.assessing;
+  if (!a) { navigate('scrlList'); return; }
+  if (state.selectedSCRL?.ID === a.scrlId) navigate('scrlDetail', { scrl: state.selectedSCRL });
+  else openSCRL(a.scrlId);
+}
+
+/* Who is already linked. Only answerable while the loaded SCRL is the one
+   being assessed; known:false everywhere else, so the band drops its count and
+   the Hide toggles stop rather than hiding on stale data. */
+function assessingLinkedSets() {
+  const a = state.assessing;
+  const comp = new Set(), scrl = new Set();
+  if (!a || state.selectedSCRL?.ID !== a.scrlId) return { comp, scrl, known: false };
+  for (const l of state.scrlCompanyComponents)
+    if (String(l.ComponentID_Ref) === String(a.componentId)) comp.add(str(l.CompanyID_Ref));
+  for (const r of state.scrlCompanies) scrl.add(str(r.CompanyID_Ref));
+  return { comp, scrl, known: true };
+}
+
+/* The other components on this SCRL a firm already sits against. Shown, never
+   hidden: adding it here is a second link, not a duplicate. */
+function assessingOtherComponents(itemId) {
+  const a = state.assessing;
+  if (!a || state.selectedSCRL?.ID !== a.scrlId) return [];
+  return [...new Set(state.scrlCompanyComponents
+    .filter(l => str(l.CompanyID_Ref) === str(itemId) && String(l.ComponentID_Ref) !== String(a.componentId))
+    .map(l => str(l.ComponentName_Ref)).filter(Boolean))];
+}
+
+function renderAssessBand() {
+  const a = state.assessing;
+  for (const id of ['s-assessband', 'c-assessband']) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (!a) { el.style.display = 'none'; el.innerHTML = ''; continue; }
+    el.style.display = '';
+    const { comp, known } = assessingLinkedSets();
+    el.innerHTML = AB_STAR
+      + `<div style="flex:999 1 240px;min-width:0">
+           <div class="ab-k">Assessing</div>
+           <div style="font-size:14px;font-weight:600;color:#142132">${esc(a.componentTitle)}
+             <span style="color:#65758a;font-weight:400">· ${esc(a.scrlTitle)}</span></div>
+         </div>`
+      + (known ? `<span style="font-size:12px;color:#7a4f06">${comp.size} firm${comp.size !== 1 ? 's' : ''} linked so far</span>` : '')
+      + `<button class="btn btn-dark btn-sm" onclick="backToAssessing()">Back to the SCRL</button>
+         <button class="btn btn-outline btn-sm" onclick="stopAssessing()"
+           title="Stop assessing and go back to browsing normally">Stop</button>`;
+  }
+}
+
+/* Prepended to the facet rail. The rail is navy, so these use its own .fh and
+   .fchip rather than the light card styles. */
+function assessFacetBlock() {
+  const a = state.assessing;
+  if (!a) return '';
+  const chips = a.caps.length
+    ? a.caps.map(nm => `<button class="fchip ${state.facets.cap.includes(nm) ? 'on' : ''}"
+         onclick="toggleFacet('cap','${jsAttr(nm)}')">${esc(nm)}</button>`).join('')
+    : '<span style="font-size:11.5px;color:#8fb6d4">Nothing to suggest — no firms on this component yet.</span>';
+  return `<div class="fh">Suggested for this component</div>
+    <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:9px">${chips}</div>
+    <p class="fnote">What the firms already on ${esc(a.componentTitle)} do — not a crosswalk.
+      The filters below go wider.</p>
+    <div class="fh">Hide</div>
+    <label class="fcheck"><input type="checkbox" ${a.hideComponent ? 'checked' : ''}
+      onchange="setAssessHide('hideComponent', this.checked)">Firms already on this component</label>
+    <label class="fcheck"><input type="checkbox" ${a.hideScrl ? 'checked' : ''}
+      onchange="setAssessHide('hideScrl', this.checked)">Firms already on this SCRL</label>
+    <div style="height:14px"></div>`;
+}
+
+function setAssessHide(key, on) {
+  if (!state.assessing) return;
+  state.assessing[key] = !!on;
+  applySearchFilters();
+}
+
+/* "Already on this component" defaults on, because what is being looked for is
+   a firm that is not. */
+function hideByAssessing(c) {
+  const a = state.assessing;
+  if (!a) return false;
+  const { comp, scrl, known } = assessingLinkedSets();
+  if (!known) return false;
+  const k = str(c.ID);
+  if (a.hideComponent && comp.has(k)) return true;
+  if (a.hideScrl && scrl.has(k)) return true;
+  return false;
+}
+
+/* The footer that turns a result card into something you can act on. Stops its
+   own clicks: the card itself selects on one click and opens on two, and a
+   dropdown inside it must not do either. */
+function assessCardFoot(c) {
+  const a = state.assessing;
+  const others = assessingOtherComponents(c.ID);
+  const onThis = assessingLinkedSets().comp.has(str(c.ID));
+  return `<div class="cocard-foot" onclick="event.stopPropagation()">
+    ${others.length ? `<span class="chip match" style="font-size:11px"
+       title="On this SCRL against another component — adding here is a second link, not a duplicate">Already on ${esc(others.join(', '))}</span>` : ''}
+    <span style="flex:1"></span>
+    ${onThis
+      ? '<span class="chip" style="font-size:11px">Already on this component</span>'
+      : `<label class="sr-only" for="sc-rag-${c.ID}">RAG for ${esc(c.Title)}</label>
+         <span style="font-size:12px;color:var(--muted)">RAG</span>
+         <select id="sc-rag-${c.ID}" style="padding:4px 7px;font-size:12px">
+           <option value="">—</option>${RAG_ORDER.map(k => `<option>${k}</option>`).join('')}</select>
+         <button class="btn btn-primary btn-sm" onclick="addFromSearch(${c.ID})">Add to ${esc(a.componentTitle)}</button>`}
+  </div>`;
+}
+
+function renderAssessPanel() {
+  const el = document.getElementById('c-assesspanel');
+  if (!el) return;
+  const a = state.assessing, c = state.selectedCompany;
+  if (!a || !c?.ID) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  el.style.display = '';
+  const onThis = assessingLinkedSets().comp.has(str(c.ID));
+  const others = assessingOtherComponents(c.ID);
+  const site   = str(c.Website);
+  const href   = site ? (/^https?:/i.test(site) ? site : 'https://' + site) : '';
+  el.innerHTML = `<section class="asec">
+    <h2 class="h2" style="color:#7a4f06">Check the site, then add</h2>
+    ${site
+      ? `<a href="${esc(href)}" target="_blank" rel="noopener"
+           style="display:block;border:1px solid #d8c9ab;border-radius:7px;padding:10px 12px;background:#fff;margin-bottom:12px;font-size:13.5px;font-weight:600">${esc(site)}
+           <span style="display:block;font-size:11.5px;font-weight:400;color:#7a4f06">Opens in a new tab</span></a>`
+      : '<p class="text-faint" style="font-size:12px;margin:0 0 12px">No website on this record to check.</p>'}
+    ${others.length ? `<p style="margin:0 0 11px;font-size:11.5px;color:#7a4f06;line-height:1.5">Already on this SCRL against ${esc(others.join(', '))} — adding here is a second link, not a duplicate.</p>` : ''}
+    ${onThis
+      ? `<p style="margin:0;font-size:12.5px;color:#7a4f06;line-height:1.5"><strong>${esc(c.Title)}</strong> is already on ${esc(a.componentTitle)}.</p>
+         <button class="btn btn-dark btn-sm" style="width:100%;margin-top:11px" onclick="backToAssessing()">Back to the SCRL</button>`
+      : `<div class="field"><label class="fl" for="c-as-level">SCRL level</label>
+           <select id="c-as-level"><option value="">— not set</option>${[1,2,3,4,5,6,7,8,9].map(n => `<option>${n}</option>`).join('')}</select></div>
+         <div class="field">
+           <label class="fl" for="c-as-rag-Green">RAG against ${esc(a.componentTitle)}</label>
+           <div class="ragbtns">${RAG_ORDER.map(k =>
+             `<button class="ragbtn ${k}" id="c-as-rag-${k}" aria-pressed="${state.assessRag === k}"
+                onclick="setAssessRag('${k}')">${k}</button>`).join('')}</div>
+           <p class="text-faint" style="margin:6px 0 0;font-size:11px;line-height:1.5">Grey is the SCRL's own code for "not enough information" — stored as Grey, shown as P, which is how the workbooks write it. Use it rather than leaving a blank.</p>
+         </div>
+         <div class="field"><label class="fl" for="c-as-note">Note</label><textarea id="c-as-note" rows="3"></textarea></div>
+         <button class="btn btn-dark" style="width:100%" onclick="addFromCompany()">Add to ${esc(a.componentTitle)}</button>
+         <p class="text-faint" style="margin:8px 0 0;font-size:11.5px;line-height:1.5">Writes the firm to the SCRL and the component link in one step, then takes you back to the component.</p>`}
+  </section>`;
+}
+
+function setAssessRag(k) {
+  state.assessRag = state.assessRag === k ? '' : k;
+  const note = getVal('c-as-note'), level = getVal('c-as-level');
+  renderAssessPanel();
+  setVal('c-as-note', note); setVal('c-as-level', level);
+}
+
+/* The one writer for "put this firm against this component". The Assess tab,
+   the search card and the company panel all go through it, so the two-row rule
+   lives in one place rather than three.
+
+   level and note are sent only when given. The Firms tab owns field_9 and
+   field_8; a blank written over an existing value is a silent data loss, which
+   is how saveSCRL once blanked Version1. */
+async function linkFirmToComponent({ scrlId, scrlTitle, compId, compTitle, itemId, rag = null, level = null, note = '' }) {
+  const firm = state.companies.find(c => c.ID === itemId);
+  if (!firm) { toast('Could not find that firm', 'error'); return false; }
+  const dupe = await spGetAll('SCRL_Company_Components', 'ID',
+    `SCRL_ID_Ref eq ${scrlId} and CompanyID_Ref eq ${itemId} and ComponentID_Ref eq ${compId}`);
+  if (dupe.length) { toast(`${firm.Title} is already on ${compTitle}`, 'warning'); return false; }
+  const existing = await spGetAll('SCRL_Companies', 'ID', `field_1 eq ${scrlId} and field_2 eq ${itemId}`);
+  if (!existing.length) {
+    const body = {
+      Title:   `${scrlTitle}-${firm.Title}`,
+      field_1: scrlId,
+      field_2: itemId,
+      field_3: scrlTitle,
+      field_4: firm.Title,
+      field_5: new Date().toISOString(),
+      field_6: currentUser?.name || '',
+      field_7: rag,
+    };
+    if (level) body.field_9 = level;
+    if (str(note)) body.field_8 = str(note);
+    await spPost('SCRL_Companies', body);
+  }
+  await spPost('SCRL_Company_Components', {
+    Title:             `${scrlTitle}-${firm.Title}-${compTitle}`,
+    SCRL_ID_Ref:       scrlId,
+    CompanyID_Ref:     itemId,
+    CompanyName_Ref:   firm.Title,
+    ComponentID_Ref:   compId,
+    ComponentName_Ref: compTitle,
+    RAG_Status:        rag,
+  });
+  return true;
+}
+
+async function addFromSearch(itemId) {
+  const a = state.assessing;
+  if (!a) return;
+  const rag = document.getElementById('sc-rag-' + itemId)?.value || null;
+  showLoading(true);
+  try {
+    const done = await linkFirmToComponent({
+      scrlId: a.scrlId, scrlTitle: a.scrlTitle, compId: a.componentId,
+      compTitle: a.componentTitle, itemId, rag });
+    if (done) {
+      toast(`${state.companies.find(c => c.ID === itemId)?.Title} added to ${a.componentTitle}`, 'success');
+      if (state.selectedSCRL?.ID === a.scrlId) await loadSCRLFirms();
+      renderAssessBand();
+      applySearchFilters();
+    }
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+  showLoading(false);
+}
+
+async function addFromCompany() {
+  const a = state.assessing, c = state.selectedCompany;
+  if (!a || !c?.ID) return;
+  const level = parseInt(getVal('c-as-level'), 10);
+  showLoading(true);
+  try {
+    const done = await linkFirmToComponent({
+      scrlId: a.scrlId, scrlTitle: a.scrlTitle, compId: a.componentId,
+      compTitle: a.componentTitle, itemId: c.ID,
+      rag: state.assessRag || null,
+      level: Number.isFinite(level) ? level : null,
+      note: getVal('c-as-note') });
+    if (done) {
+      toast(`${c.Title} added to ${a.componentTitle}`, 'success');
+      state.assessRag = '';
+      if (state.selectedSCRL?.ID === a.scrlId) await loadSCRLFirms();
+      backToAssessing();
+    }
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+  showLoading(false);
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
