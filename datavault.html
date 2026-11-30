@@ -198,6 +198,11 @@ table.tbl { width:100%; border-collapse:collapse; }
 
 .minimap { height:168px; background:#e8eef3; display:flex; align-items:center; justify-content:center;
            font-size:11.5px; color:var(--muted); text-align:center; padding:0 14px; }
+.scrlcard { background:#fff; border:1px solid var(--line); border-radius:8px; padding:14px 17px; cursor:pointer; }
+.scrlcard:hover { border-color:#9fc5dd; }
+.scrlcard.bare { border-color:#e2d4bb; border-left:3px solid #c7962f; border-radius:0 8px 8px 0; }
+.scrlnote { margin-top:9px; font-size:11.5px; color:var(--warn); background:#fdfaf4;
+            border:1px solid #e2d4bb; border-radius:5px; padding:6px 10px; line-height:1.55; }
 .headpill { border-radius:13px; padding:4px 12px; font-size:12px; font-weight:700; white-space:nowrap; }
 .chk { display:flex; gap:7px; align-items:baseline; font-size:12.5px; line-height:1.7; }
 .chk i { font-style:normal; font-weight:700; width:11px; flex:0 0 auto; }
@@ -640,30 +645,22 @@ button.copill:hover { border-color:currentColor; }
   <section class="screen" id="screen-scrlList">
     <div class="topbar">
       <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px">
-        <div style="flex:999 1 300px;min-width:0"><h1>SCRLs</h1><div class="sub">Supply chain readiness assessments</div></div>
-        <button class="btn btn-primary" onclick="newSCRL()">New SCRL</button>
+        <div style="flex:999 1 300px;min-width:0">
+          <h1>SCRL projects</h1>
+          <div class="sub">Supply chain readiness assessments</div>
+        </div>
+        <div style="flex:0 1 240px;min-width:170px">
+          <label for="sl-search" class="sr">Search</label>
+          <input type="text" id="sl-search" placeholder="client or title&hellip;" oninput="renderScrlList()"
+                 style="background:#17304a;border:1px solid #3d5a76;color:#fff">
+        </div>
+        <button class="btn btn-primary" onclick="newSCRL()">+ New SCRL</button>
       </div>
     </div>
     <div class="pagebody">
-      <div class="card" style="margin-bottom:13px">
-        <div style="display:flex;flex-wrap:wrap;gap:11px;align-items:flex-end">
-          <div style="flex:1 1 220px"><label class="fl" for="sl-search">Search</label>
-            <input type="text" id="sl-search" placeholder="client or title…" oninput="renderScrlList()"></div>
-          <div style="flex:0 1 150px"><label class="fl" for="sl-status">Status</label>
-            <select id="sl-status" onchange="renderScrlList()"><option value="">All</option></select></div>
-          <span id="sl-count" style="font-size:12.5px;font-weight:600;color:var(--brand)">—</span>
-        </div>
-      </div>
-      <div class="gallery">
-        <div class="gallery-head">
-          <span class="col" style="flex:2.4">SCRL</span>
-          <span class="col" style="flex:1.5">Client</span>
-          <span class="col" style="flex:1">Manager</span>
-          <span class="col" style="flex:1">Status</span>
-          <span class="col" style="flex:0 0 92px;text-align:center">RAG</span>
-        </div>
-        <div id="sl-gallery"></div>
-      </div>
+      <div id="sl-count" style="font-size:12.5px;color:var(--muted);margin-bottom:11px">&mdash;</div>
+      <div id="sl-cards" style="display:flex;flex-direction:column;gap:11px"></div>
+      <div id="sl-quarantine" style="margin-top:11px"></div>
     </div>
   </section>
 
@@ -1143,6 +1140,8 @@ function jsAttr(v) {
    P, where P is grey because G was already taken. The letter is shown here so
    the badge does not rely on hue alone, and so the code matches the workbook. */
 const RAG_LETTER = { Green:'G', Amber:'A', Red:'R', Grey:'P' };
+const RAG_ORDER  = ['Green','Amber','Red','Grey'];
+const RAG_COLOUR = { Green:'#0a7a5c', Amber:'#d98f0a', Red:'#c0392b', Grey:'#8a97a8' };
 function ragBadge(val) {
   const v = str(val);
   if (RAG_LETTER[v]) return `<span class="rag ${v}"><i>${RAG_LETTER[v]}</i>${v}</span>`;
@@ -1398,7 +1397,7 @@ async function loadLookupData() {
       // field_11 added to the select so the text box can search commodity group,
       // which is how a search for "pumps" is usually meant.
       spGetAll('Companies', 'ID,Title,field_1,field_2,field_3,field_4,field_6,field_8,field_10,field_11,field_13,field_15,field_16,field_21,field_25,lat,lng,F4NStatus,F4NExpiryDate', '', 5000),
-      spGetAll('SCRLs',     'ID,Title,field_1,field_4,field_5,field_9,field_10,field_12', '', 2000),
+      spGetAll('SCRLs',     'ID,Title,field_1,field_2,field_4,field_5,field_9,field_10,field_12,Version1,AssessmentDate', '', 2000),
     ]);
     const byTitle = (a,b) => (a.Title||'').localeCompare(b.Title||'');
     state.capabilities   = caps.sort(byTitle);
@@ -1478,11 +1477,8 @@ function populateSCRLDropdowns() {
   const el = document.getElementById('sd-add-firm-sel');
   if (el) el.innerHTML = '<option value="">— search firms —</option>' +
     state.companies.map(c => `<option value="${c.ID}">${esc(c.Title)}</option>`).join('');
-  const st = document.getElementById('sl-status');
-  if (st) {
-    const statuses = [...new Set(state.scrls.map(s => str(s.Status)).filter(Boolean))].sort();
-    st.innerHTML = '<option value="">All</option>' + statuses.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
-  }
+  /* The status dropdown went with the table: status now reads off each card,
+     and the list is short enough that search alone carries it. */
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -3210,26 +3206,150 @@ async function applyScrapedData() {
 /* ══════════════════════════════════════════════════════════════════════════
    SCRL LIST
    ══════════════════════════════════════════════════════════════════════════ */
-async function renderScrlListScreen() { renderScrlList(); }
+/* ── SCRL list ────────────────────────────────────────────────────────────
+   A card per assessment carrying what you need to tell them apart: who it is
+   for, who ran it, how big it is and how it came out. The counts need the
+   component and link tables for every SCRL, so they are pulled once and kept.
+   ScrlDetail reads the same cache. */
+let _scrlStats = null, _scrlStatsPromise = null;
+
+async function loadScrlStats(force = false) {
+  if (_scrlStats && !force) return _scrlStats;
+  if (_scrlStatsPromise && !force) return _scrlStatsPromise;
+  _scrlStatsPromise = (async () => {
+    const [comps, firms, links] = await Promise.all([
+      spGetAll('SCRL_Components', 'ID,SCRL_ID_Ref,Title,RAG_Status', '', 5000),
+      spGetAll('SCRL_Companies',  'ID,field_1,field_2,field_4', '', 5000),
+      spGetAll('SCRL_Company_Components', 'ID,SCRL_ID_Ref,ComponentID_Ref,CompanyID_Ref', '', 5000),
+    ]);
+    const by = new Map();
+    const get = id => {
+      const k = String(id);
+      if (!by.has(k)) by.set(k, { components:[], componentIds:new Set(), firms:new Set(),
+                                  links:0, orphanLinks:0, rag:{ Green:0, Amber:0, Red:0, Grey:0 }, noRag:0 });
+      return by.get(k);
+    };
+    for (const c of comps) {
+      const e = get(c.SCRL_ID_Ref);
+      e.components.push(c);
+      e.componentIds.add(String(c.ID));
+      const v = str(c.RAG_Status);
+      if (e.rag[v] !== undefined) e.rag[v]++; else e.noRag++;
+    }
+    for (const f of firms) get(f.field_1).firms.add(String(f.field_2));
+    for (const l of links) {
+      const e = get(l.SCRL_ID_Ref);
+      e.links++;
+      /* A link pointing at a component this SCRL does not have. The design note
+         called one of these out by hand; this finds them wherever they are. */
+      if (!e.componentIds.has(String(l.ComponentID_Ref))) e.orphanLinks++;
+    }
+    _scrlStats = by;
+    return by;
+  })();
+  return _scrlStatsPromise;
+}
+
+function scrlStatFor(id) {
+  return (_scrlStats && _scrlStats.get(String(id))) ||
+         { components:[], componentIds:new Set(), firms:new Set(), links:0, orphanLinks:0,
+           rag:{ Green:0, Amber:0, Red:0, Grey:0 }, noRag:0 };
+}
+
+/* Grouped out of the main list rather than deleted — it is not this screen's
+   job to decide, only to stop six rows reading as six live projects. */
+function looksLikeTestData(s) {
+  return /\btest(ing|s)?\b/i.test(str(s.Title) + ' ' + str(s.Client));
+}
+
+function scrlAgeNote(s) {
+  const d = s.AssessmentDate || s.StartDate;
+  if (!d) return '';
+  const when = new Date(d);
+  if (isNaN(when.getTime())) return '';
+  const years = (Date.now() - when.getTime()) / (365.25 * 24 * 3600 * 1000);
+  if (years < 2) return '';
+  return `${Math.floor(years)} years old — worth checking whether the picture has moved before it is quoted.`;
+}
+
+async function renderScrlListScreen() {
+  const host = document.getElementById('sl-cards');
+  if (!_scrlStats) host.innerHTML = '<div class="empty-state">Counting components and links&hellip;</div>';
+  try { await loadScrlStats(); } catch (e) { toast('Could not load SCRL counts: ' + e.message, 'error'); }
+  renderScrlList();
+}
+
+function scrlCard(s) {
+  const st = scrlStatFor(s.ID);
+  const nComp = st.components.length, nFirm = st.firms.size;
+  const bare = nComp === 0 && nFirm > 0;      // firms attached, nothing to assess them against
+  const age = scrlAgeNote(s);
+
+  const ragTally = RAG_ORDER.filter(r => st.rag[r]).map(r =>
+    `<span class="rag ${r}" style="padding:2px 8px 2px 3px"><i>${RAG_LETTER[r]}</i>${st.rag[r]}</span>`).join(' ');
+
+  const meta = [str(s.Client), str(s.ClientContact),
+                str(s.ProjectManager) ? 'PM ' + s.ProjectManager : '',
+                str(s.TechLead) ? 'Tech lead ' + s.TechLead : ''].filter(Boolean).join(' · ');
+  const stamp = [str(s.Version1), fmtDate(s.AssessmentDate || s.StartDate)].filter(Boolean).join(' · ');
+
+  const notes = [];
+  if (bare) notes.push(`${nFirm} firms are attached but there are no components, so this cannot produce a
+    component RAG. It is a firm list, not an assessment.`);
+  if (st.orphanLinks) notes.push(`${st.orphanLinks} company link${st.orphanLinks !== 1 ? 's' : ''}
+    point${st.orphanLinks === 1 ? 's' : ''} at a component this SCRL does not have.`);
+  if (st.noRag) notes.push(`${st.noRag} component${st.noRag !== 1 ? 's carry' : ' carries'} no usable RAG code,
+    so the mix above is out of ${nComp - st.noRag}.`);
+  if (age) notes.push(age);
+
+  return `<div class="scrlcard ${bare ? 'bare' : ''}" onclick="openSCRL(${s.ID})" role="button" tabindex="0"
+       onkeydown="if(event.key==='Enter')openSCRL(${s.ID})">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px">
+      <strong style="font-size:16px;color:var(--brand)">${esc(s.Title) || '(untitled)'}</strong>
+      ${str(s.Status) ? `<span class="pill info">${esc(s.Status)}</span>` : ''}
+      ${bare ? '<span class="pill warn">No components</span>' : ''}
+      <span class="pill bad">Commercial in confidence</span>
+      ${stamp ? `<span class="text-muted" style="margin-left:auto;font-size:11.5px">${esc(stamp)}</span>` : ''}
+    </div>
+    ${meta ? `<div class="text-muted" style="margin-top:5px;font-size:11.5px">${esc(meta)}</div>` : ''}
+    <div style="display:flex;flex-wrap:wrap;gap:16px;margin-top:10px;font-size:12.5px;align-items:center">
+      <span><strong>${nComp}</strong> <span class="text-muted">components</span></span>
+      <span><strong>${nFirm}</strong> <span class="text-muted">firms</span></span>
+      <span><strong>${st.links}</strong> <span class="text-muted">links</span></span>
+      ${ragTally ? `<span style="display:flex;gap:5px;align-items:center">${ragTally}</span>` : ''}
+    </div>
+    ${notes.length ? `<div class="scrlnote">${notes.map(n => esc(n.replace(/\s+/g, ' '))).join('<br>')}</div>` : ''}
+  </div>`;
+}
 
 function renderScrlList() {
   const txt = (document.getElementById('sl-search')?.value || '').toLowerCase().trim();
-  const st  = document.getElementById('sl-status')?.value || '';
-  const rows = state.scrls.filter(s => {
-    if (st && str(s.Status) !== st) return false;
-    if (!txt) return true;
-    return ((s.Title||'') + ' ' + (s.Client||'')).toLowerCase().includes(txt);
-  });
-  document.getElementById('sl-count').textContent = `${rows.length} SCRL${rows.length !== 1 ? 's' : ''}`;
-  const gal = document.getElementById('sl-gallery');
-  gal.innerHTML = rows.length ? rows.map(s => `
-    <div class="gallery-row" onclick="openSCRL(${s.ID})">
-      <span class="col name" style="flex:2.4">${esc(s.Title)}</span>
-      <span class="col text-muted" style="flex:1.5">${esc(s.Client || '')}</span>
-      <span class="col text-muted" style="flex:1">${esc(s.ProjectManager || '')}</span>
-      <span class="col text-muted" style="flex:1">${esc(s.Status || '')}</span>
-      <span class="col" style="flex:0 0 92px;text-align:center">${ragBadge(s.RAGStatus)}</span>
-    </div>`).join('') : '<div class="empty-state">No SCRLs match</div>';
+  const match = s => !txt || ((s.Title || '') + ' ' + (s.Client || '')).toLowerCase().includes(txt);
+
+  const all = state.scrls.filter(match);
+  const live = all.filter(s => !looksLikeTestData(s));
+  const test = all.filter(looksLikeTestData);
+
+  document.getElementById('sl-count').textContent =
+    `${live.length} assessment${live.length !== 1 ? 's' : ''}` +
+    (test.length ? ` · ${test.length} test row${test.length !== 1 ? 's' : ''} held back` : '');
+
+  document.getElementById('sl-cards').innerHTML = live.length
+    ? live.map(scrlCard).join('')
+    : '<div class="empty-state">No SCRLs match</div>';
+
+  /* Kept visible but out of the way, with the reason stated, so the list reads
+     as the number of real projects rather than the number of rows. */
+  document.getElementById('sl-quarantine').innerHTML = test.length
+    ? `<details class="card" style="padding:12px 15px">
+         <summary style="cursor:pointer;font-size:13px;color:var(--muted);font-weight:600">
+           Test data · ${test.length}</summary>
+         <p class="text-faint" style="font-size:11.5px;line-height:1.6;margin:9px 0 0">
+           Grouped here because the title or client says test, not because anything was checked.
+           They are listed so they can be dealt with, not hidden.</p>
+         <div style="margin-top:9px;display:flex;flex-direction:column;gap:9px">${test.map(scrlCard).join('')}</div>
+       </details>`
+    : '';
 }
 
 async function openSCRL(id) {
@@ -3301,6 +3421,7 @@ async function saveSCRL() {
     if (idx >= 0) state.scrls[idx] = saved; else state.scrls.push(saved);
     state.scrls.sort((a,b) => (a.Title||'').localeCompare(b.Title||''));
     populateCompanyDropdowns(); populateSCRLDropdowns();
+    _scrlStats = null; _scrlStatsPromise = null;   // counts are stale after an edit
     renderSCRLDetail(saved);
   } catch (e) { toast('Save failed: ' + e.message, 'error'); }
   showLoading(false);
@@ -3594,8 +3715,6 @@ async function removeFirmComponent(id) {
 /* ══════════════════════════════════════════════════════════════════════════
    SCRL OVERVIEW
    ══════════════════════════════════════════════════════════════════════════ */
-const RAG_ORDER  = ['Green','Amber','Red','Grey'];
-const RAG_COLOUR = { Green:'#0a7a5c', Amber:'#d98f0a', Red:'#c0392b', Grey:'#8a97a8' };
 
 async function renderScrlOverview() {
   const s = state.selectedSCRL;
