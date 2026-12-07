@@ -111,6 +111,7 @@ button{cursor:pointer}
 
 /* ── DASHBOARD ──────────────────────────────────────────────────────────── */
 .stats-row{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:24px}
+.stats-head{font-family:'Barlow Condensed';font-size:.8rem;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);margin:4px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .stat-card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
 .stat-card .val{font-family:'Barlow Condensed';font-size:2rem;font-weight:800;color:var(--accent);line-height:1}
 .stat-card .lbl{font-size:.75rem;color:var(--muted);margin-top:4px;text-transform:uppercase;letter-spacing:.06em;font-family:'Barlow Condensed'}
@@ -659,6 +660,10 @@ button{cursor:pointer}
         <span class="sb-label">SCC Training Manual</span>
       </button>
       <div class="sb-section">Workspace</div>
+      <button class="sb-item" data-screen="stats" onclick="nav('stats')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span class="sb-label">Stats Overview</span>
+      </button>
       <button class="sb-item" data-screen="usage" onclick="nav('usage')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
         <span class="sb-label">Usage Analytics</span>
@@ -1629,6 +1634,48 @@ Custom actions can be removed from the plan if they are no longer relevant – t
         </div>
       </div>
     </div><!-- /screen-actions -->
+
+    <!-- ──────────── STATS OVERVIEW -->
+    <!-- Single roll-up of every counter we hold. Each group links through to the
+         screen that already shows the detail, so this stays a summary and does not
+         duplicate the per-area views. Counts use head:true so no rows travel. -->
+    <div class="screen" id="screen-stats">
+      <div id="stats-error" class="notice" style="display:none;margin-bottom:14px"></div>
+
+      <div class="stats-head">Website &mdash; nuccol.co.uk</div>
+      <div class="stats-row" style="grid-template-columns:repeat(4,1fr)">
+        <div class="stat-card"><div class="val" id="st-enq-30">&mdash;</div><div class="lbl">Enquiries (30 days)</div></div>
+        <div class="stat-card"><div class="val" id="st-enq-all">&mdash;</div><div class="lbl">Enquiries (all time)</div></div>
+        <div class="stat-card"><div class="val" id="st-opp-all">&mdash;</div><div class="lbl">Opportunity Enquiries</div></div>
+        <div class="stat-card" id="st-cf-card"><div class="val" id="st-cf">&mdash;</div><div class="lbl">Site Visits (30 days)</div><div style="font-size:.68rem;color:var(--muted);margin-top:4px" id="st-cf-note">Cloudflare &mdash; not connected</div></div>
+      </div>
+
+      <div class="stats-head">Members</div>
+      <div class="stats-row" style="grid-template-columns:repeat(4,1fr)">
+        <div class="stat-card"><div class="val" id="st-mem-co">&mdash;</div><div class="lbl">Member Companies</div></div>
+        <div class="stat-card"><div class="val" id="st-mem-users">&mdash;</div><div class="lbl">Member Users</div></div>
+        <div class="stat-card tm-trigger" onclick="nav('usage')" title="Open Usage Analytics"><div class="val" id="st-mem-ev">&mdash;</div><div class="lbl">Portal Events (30 days)</div></div>
+        <div class="stat-card"><div class="val" id="st-mem-req">&mdash;</div><div class="lbl">Pending Requests</div></div>
+      </div>
+
+      <div class="stats-head">Manufacturing UK</div>
+      <div class="stats-row" style="grid-template-columns:repeat(4,1fr)">
+        <div class="stat-card tm-trigger" onclick="nav('manuk')" title="Open Manufacturing UK"><div class="val" id="st-mu-ev">&mdash;</div><div class="lbl">Page Events (30 days)</div></div>
+        <div class="stat-card"><div class="val" id="st-mu-vis">&mdash;</div><div class="lbl">Unique Visits (30 days)</div></div>
+        <div class="stat-card"><div class="val" id="st-fj">&mdash;</div><div class="lbl">F4N Journey Submissions</div></div>
+        <div class="stat-card"><div class="val" id="st-act">&mdash;</div><div class="lbl">Open Actions</div></div>
+      </div>
+
+      <div class="stats-head">Network Nuclear <span style="font-size:.7rem;color:var(--muted);text-transform:none;letter-spacing:0">(formerly NuclearReady)</span></div>
+      <div class="stats-row" style="grid-template-columns:repeat(4,1fr)">
+        <div class="stat-card"><div class="val" id="st-nr-co">&mdash;</div><div class="lbl">Companies Listed</div></div>
+        <div class="stat-card tm-trigger" onclick="nav('nranalytics')" title="Open Network Nuclear analytics"><div class="val" id="st-nr-ev">&mdash;</div><div class="lbl">Site Events (30 days)</div></div>
+        <div class="stat-card tm-trigger" onclick="nav('nuclearready')" title="Open Profile Updates"><div class="val" id="st-nr-upd">&mdash;</div><div class="lbl">Profile Updates</div></div>
+        <div class="stat-card"><div class="val" id="st-nr-news">&mdash;</div><div class="lbl">News Submissions</div></div>
+      </div>
+
+      <div id="stats-stamp" style="font-size:.72rem;color:var(--muted);margin-top:4px"></div>
+    </div><!-- /screen-stats -->
 
     <!-- ──────────── USAGE ANALYTICS -->
     <div class="screen" id="screen-usage">
@@ -3127,6 +3174,7 @@ function showApp() {
 const TOPBAR = {
   manuk:       {title:'Manufacturing UK', sub:'Sponsored Best Practice pages — views, click-throughs, quiz and contact actions', actions:`<button class="tb-btn primary" onclick="muLoad()">↻ Refresh</button>`},
   dashboard:   {title:'F.R.A.N.K.I.E.', sub:'Future Readiness And Nuclear Knowledge Intelligence Engine', actions:''},
+  stats:       {title:'Stats Overview', sub:'Everything we count, in one place — website, members, Manufacturing UK and Network Nuclear', actions:`<button class="tb-btn primary" onclick="statsLoad()">↻ Refresh</button>`},
   usage:       {title:'Usage Analytics', sub:'Members-area activity — logins, section views and toolkit downloads', actions:`<button class="tb-btn primary" onclick="usageLoad()">↻ Refresh</button>`},
   companies:   {title:'Companies', sub:'All managed companies — evidence, assessments and certificates', actions:`<button class="tb-btn primary" onclick="nrcShowAddModal()">+ Add Company</button><button class="tb-btn" onclick="mrShowAddModal()" style="margin-left:8px">+ Add Member Request</button><button class="tb-btn" onclick="llCheckLegacyLinks()" style="margin-left:8px">🔎 Check Legacy Links</button>`},
   f4ncalendar: {title:'F4N Calendar', sub:'Expiry dates for F4N companies — month view, agenda list and one-click calendar export', actions:`<button class="tb-btn primary" onclick="f4nDownloadIcsAll()">&#11015; Download All (.ics)</button>`},
@@ -3179,6 +3227,7 @@ function nav(screen, opts) {
     ? `<button class="tb-btn" onclick="navBack()" style="margin-right:8px">← Back</button>`
     : '';
   document.getElementById('tb-actions').innerHTML = backBtn + (tb.actions || '');
+  if (screen === 'stats') statsLoad();
   if (screen === 'usage') usageLoad();
   if (screen === 'manuk') muLoad();
   if (screen === 'nranalytics') nraLoad();
@@ -3247,6 +3296,124 @@ const USAGE_SECTION_LABELS = {
 const USAGE_TYPE_COLOR = { visit:'#dbeafe', login:'#dcfce7', view:'#fef9c3', download:'#fee2e2' };
 function usageSectionLabel(id){ return USAGE_SECTION_LABELS[id] || id; }
 function usageEsc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   STATS OVERVIEW
+   One roll-up of every counter we hold. Deliberately counts only — head:true
+   means Postgres returns the number and no rows, so this stays cheap even as
+   the event tables grow. Each group has a tile that links to the screen with
+   the detail.
+
+   Every tile resolves independently via allSettled: if one table is missing or
+   RLS blocks it, that tile shows "—" and the rest of the screen still renders.
+
+   Site Visits is the one figure not held in Supabase. nuccol.co.uk traffic
+   lives in Cloudflare Web Analytics, and reading it needs an account API token
+   that must not sit in this page. It stays "not connected" until a server-side
+   route exists to fetch it.
+   ──────────────────────────────────────────────────────────────────────────── */
+const STATS_SINCE_DAYS = 30;
+
+function statsSet(id, value) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = (value === null || value === undefined) ? '—' : value;
+}
+
+async function statsCount(table, refine) {
+  let q = db.from(table).select('*', { count: 'exact', head: true });
+  if (refine) q = refine(q);
+  const { count, error } = await q;
+  if (error) throw error;
+  return count || 0;
+}
+
+async function statsUnique(table, column, since) {
+  const { data, error } = await db.from(table).select(column)
+    .gte('created_at', since).limit(5000);
+  if (error) throw error;
+  return new Set((data || []).map(r => r[column]).filter(Boolean)).size;
+}
+
+/* Site Visits comes from Cloudflare Web Analytics, not Supabase. The account
+   API token lives as a Worker secret, so this goes through SCC_WORKER rather
+   than calling Cloudflare directly. Failures are reported in the tile's own
+   note instead of the page-level error, because "not connected yet" is an
+   expected state, not a fault. */
+async function statsCloudflare() {
+  const val  = document.getElementById('st-cf');
+  const note = document.getElementById('st-cf-note');
+  if (!val || !note) return;
+  val.textContent = '…'; note.textContent = 'Cloudflare — reading…';
+  try {
+    const res  = await fetch(SCC_WORKER + '/cf-analytics?days=' + STATS_SINCE_DAYS,
+                             { headers: blobAuthHeaders() });
+    const data = await res.json().catch(() => ({}));
+
+    if (res.status === 501) { val.textContent='—'; note.textContent='Cloudflare — token not set on the Worker'; return; }
+    if (res.status === 403) { val.textContent='—'; note.textContent='Cloudflare — staff accounts only'; return; }
+    if (!res.ok) {
+      val.textContent = '—';
+      note.textContent = 'Cloudflare — ' + (data.detail || data.error || ('HTTP ' + res.status));
+      return;
+    }
+    val.textContent  = (data.visits || 0).toLocaleString();
+    note.textContent = (data.pageViews || 0).toLocaleString() + ' page views · last ' + (data.days || STATS_SINCE_DAYS) + ' days';
+  } catch (e) {
+    val.textContent = '—';
+    note.textContent = 'Cloudflare — could not reach the Worker';
+  }
+}
+
+async function statsLoad() {
+  const since = new Date(Date.now() - STATS_SINCE_DAYS*24*60*60*1000).toISOString();
+  const errEl = document.getElementById('stats-error');
+  if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+
+  const jobs = [
+    ['st-enq-30',   () => statsCount('website_enquiries', q => q.gte('created_at', since))],
+    ['st-enq-all',  () => statsCount('website_enquiries')],
+    ['st-opp-all',  () => statsCount('sor_enquiries')],
+
+    ['st-mem-co',   () => statsCount('company_members')],
+    ['st-mem-users',() => statsCount('profiles')],
+    ['st-mem-ev',   () => statsCount('member_events', q => q.gte('created_at', since))],
+    ['st-mem-req',  () => statsCount('member_requests')],
+
+    ['st-mu-ev',    () => statsCount('public_events', q => q.gte('created_at', since))],
+    ['st-mu-vis',   () => statsUnique('public_events', 'visit_id', since)],
+    ['st-fj',       () => statsCount('f4n_journey_submissions')],
+    ['st-act',      () => statsCount('nr_actions', q => q.neq('status', 'Done'))],
+
+    ['st-nr-co',    () => statsCount('nr_companies')],
+    ['st-nr-ev',    () => statsCount('nr_events', q => q.gte('created_at', since))],
+    ['st-nr-upd',   () => statsCount('nr_profile_updates', q => q.eq('status', 'pending'))],
+    ['st-nr-news',  () => statsCount('nr_news_submissions')],
+  ];
+
+  jobs.forEach(([id]) => statsSet(id, '…'));
+
+  statsCloudflare();   // independent of the Supabase counters; updates its own tile
+  const results = await Promise.allSettled(jobs.map(([, fn]) => fn()));
+  const failed = [];
+  results.forEach((r, i) => {
+    const [id] = jobs[i];
+    if (r.status === 'fulfilled') {
+      statsSet(id, r.value.toLocaleString());
+    } else {
+      statsSet(id, null);
+      failed.push(id.replace(/^st-/, '') + ': ' + (r.reason?.message || 'unavailable'));
+    }
+  });
+
+  if (failed.length && errEl) {
+    errEl.textContent = 'Some counters could not be read — ' + failed.join('; ');
+    errEl.style.display = '';
+  }
+
+  const stamp = document.getElementById('stats-stamp');
+  if (stamp) stamp.textContent = 'Counts over the last ' + STATS_SINCE_DAYS +
+    ' days where stated. Last refreshed ' + new Date().toLocaleString('en-GB');
+}
 
 async function usageLoad() {
   const loadingEl = document.getElementById('usage-loading');
