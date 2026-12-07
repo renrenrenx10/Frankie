@@ -659,10 +659,10 @@ button{cursor:pointer}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <span class="sb-label">SCC Training Manual</span>
       </button>
-      <div class="sb-section">Workspace</div>
-      <button class="sb-item" data-screen="stats" onclick="nav('stats')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-        <span class="sb-label">Stats Overview</span>
+      <div class="sb-section">Analytics</div>
+      <button class="sb-item" data-screen="webstats" onclick="nav('webstats')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z"/></svg>
+        <span class="sb-label">Website Analytics</span>
       </button>
       <button class="sb-item" data-screen="usage" onclick="nav('usage')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
@@ -672,6 +672,15 @@ button{cursor:pointer}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 5-5"/></svg>
         <span class="sb-label">Manufacturing UK</span>
       </button>
+      <button class="sb-item" data-screen="nranalytics" onclick="nav('nranalytics')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+        <span class="sb-label">Site Analytics</span>
+      </button>
+      <button class="sb-item" data-screen="stats" onclick="nav('stats')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span class="sb-label">Stats Overview</span>
+      </button>
+      <div class="sb-section">Workspace</div>
       <button class="sb-item" data-screen="companies" onclick="nav('companies')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg>
         <span class="sb-label">F4N Companies</span>
@@ -754,10 +763,6 @@ button{cursor:pointer}
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
         <span class="sb-label">F4N Journey / Case Studies</span>
         <span class="sb-count" id="sb-fj-count">—</span>
-      </button>
-      <button class="sb-item" data-screen="nranalytics" onclick="nav('nranalytics')">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
-        <span class="sb-label">Site Analytics</span>
       </button>
 
       <div class="sb-section" style="margin-top:8px">Comms</div>
@@ -1634,6 +1639,70 @@ Custom actions can be removed from the plan if they are no longer relevant – t
         </div>
       </div>
     </div><!-- /screen-actions -->
+
+    <!-- ──────────── WEBSITE ANALYTICS -->
+    <div class="screen" id="screen-webstats">
+      <div>
+        <div class="stats-row" style="grid-template-columns:repeat(5,1fr);margin-bottom:8px">
+          <div class="stat-card"><div class="val" id="ws-stat-visits">0</div><div class="lbl">Site Visits (30d)</div></div>
+          <div class="stat-card"><div class="val" id="ws-stat-views">0</div><div class="lbl">Page Views (30d)</div></div>
+          <div class="stat-card"><div class="val" id="ws-stat-enq30" style="color:#075985">0</div><div class="lbl">Enquiries (30d)</div></div>
+          <div class="stat-card"><div class="val" id="ws-stat-enqall" style="color:#6d28d9">0</div><div class="lbl">Enquiries (all time)</div></div>
+          <div class="stat-card"><div class="val" id="ws-stat-opp" style="color:#b91c1c">0</div><div class="lbl">Opportunity Enquiries</div></div>
+        </div>
+        <div style="font-size:.78rem;color:var(--muted);margin-bottom:16px">Traffic comes from Cloudflare Web Analytics — cookieless, and nothing stored on the visitor's device. A visit is one browser session, so the same person returning tomorrow counts again. Enquiries come from our own forms. Visitors can switch traffic measurement off on the privacy policy page, so these counts exclude anyone who has.</div>
+
+        <div id="ws-cfnote" style="display:none;font-size:.8rem;color:var(--red);padding:8px 10px;border:1px solid var(--line);border-radius:6px;margin-bottom:14px"></div>
+        <div id="ws-loading" style="color:var(--muted);font-size:.88rem;padding:20px 0">Loading…</div>
+        <div id="ws-error" style="display:none;color:var(--red);font-size:.85rem;padding:10px 0"></div>
+
+        <div id="ws-body" style="display:none">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px">
+            <div style="border:1px solid var(--line);border-radius:8px;overflow:hidden">
+              <div style="background:var(--wash);padding:8px 12px;font-weight:700;font-size:.8rem;border-bottom:1px solid var(--line)">Enquiries by Form</div>
+              <table style="width:100%;border-collapse:collapse;font-size:.8rem">
+                <thead><tr style="text-align:left"><th style="padding:8px 10px">Form</th><th style="padding:8px 10px;text-align:right">Enquiries</th></tr></thead>
+                <tbody id="ws-forms"></tbody>
+              </table>
+            </div>
+            <div style="border:1px solid var(--line);border-radius:8px;overflow:hidden">
+              <div style="background:var(--wash);padding:8px 12px;font-weight:700;font-size:.8rem;border-bottom:1px solid var(--line)">Most Viewed Pages</div>
+              <table style="width:100%;border-collapse:collapse;font-size:.8rem">
+                <thead><tr style="text-align:left"><th style="padding:8px 10px">Page</th><th style="padding:8px 10px;text-align:right">Views</th></tr></thead>
+                <tbody id="ws-pages"></tbody>
+              </table>
+            </div>
+            <div style="border:1px solid var(--line);border-radius:8px;overflow:hidden">
+              <div style="background:var(--wash);padding:8px 12px;font-weight:700;font-size:.8rem;border-bottom:1px solid var(--line)">Where Visitors Are</div>
+              <table style="width:100%;border-collapse:collapse;font-size:.8rem">
+                <thead><tr style="text-align:left"><th style="padding:8px 10px">Country</th><th style="padding:8px 10px;text-align:right">Visits</th></tr></thead>
+                <tbody id="ws-countries"></tbody>
+              </table>
+            </div>
+            <div style="border:1px solid var(--line);border-radius:8px;overflow:hidden">
+              <div style="background:var(--wash);padding:8px 12px;font-weight:700;font-size:.8rem;border-bottom:1px solid var(--line)">Pages That Produced Enquiries</div>
+              <table style="width:100%;border-collapse:collapse;font-size:.8rem">
+                <thead><tr style="text-align:left"><th style="padding:8px 10px">Page</th><th style="padding:8px 10px;text-align:right">Enquiries</th></tr></thead>
+                <tbody id="ws-enqpages"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div style="border:1px solid var(--line);border-radius:8px;overflow:hidden">
+            <div style="background:var(--wash);padding:8px 12px;font-weight:700;font-size:.8rem;border-bottom:1px solid var(--line)">Recent Enquiries</div>
+            <table style="width:100%;border-collapse:collapse;font-size:.8rem">
+              <thead><tr style="text-align:left">
+                <th style="padding:8px 10px">When</th><th style="padding:8px 10px">Form</th>
+                <th style="padding:8px 10px">Name</th><th style="padding:8px 10px">Company</th>
+                <th style="padding:8px 10px">Subject</th>
+              </tr></thead>
+              <tbody id="ws-recent"></tbody>
+            </table>
+          </div>
+          <div style="font-size:.75rem;color:var(--muted);margin-top:10px">Enquiries over the last 30 days unless stated. Traffic figures are sampled by Cloudflare and rounded.</div>
+        </div>
+      </div>
+    </div><!-- /screen-webstats -->
 
     <!-- ──────────── STATS OVERVIEW -->
     <!-- Single roll-up of every counter we hold. Each group links through to the
@@ -3174,6 +3243,7 @@ function showApp() {
 const TOPBAR = {
   manuk:       {title:'Manufacturing UK', sub:'Sponsored Best Practice pages — views, click-throughs, quiz and contact actions', actions:`<button class="tb-btn primary" onclick="muLoad()">↻ Refresh</button>`},
   dashboard:   {title:'F.R.A.N.K.I.E.', sub:'Future Readiness And Nuclear Knowledge Intelligence Engine', actions:''},
+  webstats:    {title:'Website Analytics', sub:'nuccol.co.uk — traffic, enquiries and where they came from', actions:`<button class="tb-btn primary" onclick="wsLoad()">↻ Refresh</button>`},
   stats:       {title:'Stats Overview', sub:'Everything we count, in one place — website, members, Manufacturing UK and Network Nuclear', actions:`<button class="tb-btn primary" onclick="statsLoad()">↻ Refresh</button>`},
   usage:       {title:'Usage Analytics', sub:'Members-area activity — logins, section views and toolkit downloads', actions:`<button class="tb-btn primary" onclick="usageLoad()">↻ Refresh</button>`},
   companies:   {title:'Companies', sub:'All managed companies — evidence, assessments and certificates', actions:`<button class="tb-btn primary" onclick="nrcShowAddModal()">+ Add Company</button><button class="tb-btn" onclick="mrShowAddModal()" style="margin-left:8px">+ Add Member Request</button><button class="tb-btn" onclick="llCheckLegacyLinks()" style="margin-left:8px">🔎 Check Legacy Links</button>`},
@@ -3227,6 +3297,7 @@ function nav(screen, opts) {
     ? `<button class="tb-btn" onclick="navBack()" style="margin-right:8px">← Back</button>`
     : '';
   document.getElementById('tb-actions').innerHTML = backBtn + (tb.actions || '');
+  if (screen === 'webstats') wsLoad();
   if (screen === 'stats') statsLoad();
   if (screen === 'usage') usageLoad();
   if (screen === 'manuk') muLoad();
@@ -3332,6 +3403,124 @@ async function statsUnique(table, column, since) {
     .gte('created_at', since).limit(5000);
   if (error) throw error;
   return new Set((data || []).map(r => r[column]).filter(Boolean)).size;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   WEBSITE ANALYTICS — nuccol.co.uk
+   Same shape as the Network Nuclear and Manufacturing UK screens: pull the
+   rows once, aggregate in the browser, render tables.
+
+   Two sources, deliberately kept apart so one failing does not blank the
+   other: enquiries come from Supabase, traffic from Cloudflare via the
+   Worker. If Cloudflare is unavailable the enquiry half still renders and a
+   note explains what is missing.
+   ──────────────────────────────────────────────────────────────────────────── */
+const WS_DAYS = 30;
+let wsRows = [];
+
+function wsEsc(v){ return String(v == null ? '' : v).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+const WS_FORM_LABEL = {
+  'contact': 'Contact', 'ask-nuccol': 'Ask NucCol', 'work-with-us': 'Work With Us'
+};
+
+function wsRank(rows, keyFn, limit) {
+  const tally = {};
+  rows.forEach(r => { const k = keyFn(r); if (k) tally[k] = (tally[k] || 0) + 1; });
+  return Object.entries(tally).sort((a,b) => b[1]-a[1]).slice(0, limit || 12);
+}
+
+function wsFill(tbodyId, pairs, emptyText) {
+  const el = document.getElementById(tbodyId);
+  if (!el) return;
+  if (!pairs.length) {
+    el.innerHTML = `<tr><td colspan="2" style="padding:10px;color:var(--muted)">${wsEsc(emptyText||'Nothing yet')}</td></tr>`;
+    return;
+  }
+  el.innerHTML = pairs.map(([k,v]) =>
+    `<tr><td style="padding:7px 10px;border-bottom:1px solid var(--line)">${wsEsc(k)}</td>` +
+    `<td style="padding:7px 10px;border-bottom:1px solid var(--line);text-align:right">${Number(v).toLocaleString()}</td></tr>`
+  ).join('');
+}
+
+async function wsLoad() {
+  const L=document.getElementById('ws-loading'), B=document.getElementById('ws-body'),
+        E=document.getElementById('ws-error'), N=document.getElementById('ws-cfnote');
+  L.style.display=''; B.style.display='none'; E.style.display='none'; N.style.display='none';
+
+  const since = new Date(Date.now() - WS_DAYS*24*60*60*1000).toISOString();
+
+  const [enq, enqAll, opp] = await Promise.all([
+    db.from('website_enquiries')
+      .select('form,contact_name,company,subject,source_url,created_at')
+      .gte('created_at', since).order('created_at',{ascending:false}).limit(2000),
+    db.from('website_enquiries').select('*', { count:'exact', head:true }),
+    db.from('sor_enquiries').select('*', { count:'exact', head:true }),
+  ]);
+
+  L.style.display='none';
+  if (enq.error) {
+    E.textContent = 'Could not load website enquiries: ' + enq.error.message +
+      ' — has sql/website_enquiries_setup.sql been run in Supabase yet?';
+    E.style.display=''; return;
+  }
+  B.style.display='';
+  wsRows = enq.data || [];
+
+  document.getElementById('ws-stat-enq30').textContent  = wsRows.length.toLocaleString();
+  document.getElementById('ws-stat-enqall').textContent = (enqAll.count || 0).toLocaleString();
+  document.getElementById('ws-stat-opp').textContent    = (opp.count || 0).toLocaleString();
+
+  wsFill('ws-forms',
+    wsRank(wsRows, r => WS_FORM_LABEL[r.form] || r.form),
+    'No enquiries in the last ' + WS_DAYS + ' days');
+
+  wsFill('ws-enqpages',
+    wsRank(wsRows, r => {
+      if (!r.source_url) return null;
+      try { return new URL(r.source_url).pathname; } catch(e) { return r.source_url; }
+    }),
+    'No source pages recorded');
+
+  const recent = document.getElementById('ws-recent');
+  recent.innerHTML = wsRows.length
+    ? wsRows.slice(0,25).map(r => `<tr>
+        <td style="padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap">${wsEsc(new Date(r.created_at).toLocaleDateString('en-GB'))}</td>
+        <td style="padding:7px 10px;border-bottom:1px solid var(--line)">${wsEsc(WS_FORM_LABEL[r.form]||r.form)}</td>
+        <td style="padding:7px 10px;border-bottom:1px solid var(--line)">${wsEsc(r.contact_name)}</td>
+        <td style="padding:7px 10px;border-bottom:1px solid var(--line)">${wsEsc(r.company||'—')}</td>
+        <td style="padding:7px 10px;border-bottom:1px solid var(--line)">${wsEsc((r.subject||'').slice(0,70))}</td>
+      </tr>`).join('')
+    : `<tr><td colspan="5" style="padding:10px;color:var(--muted)">No enquiries in the last ${WS_DAYS} days</td></tr>`;
+
+  wsLoadTraffic();
+}
+
+/* Cloudflare half — totals plus the two breakdowns the Worker returns. */
+async function wsLoadTraffic() {
+  const N = document.getElementById('ws-cfnote');
+  const fail = (msg) => {
+    document.getElementById('ws-stat-visits').textContent = '—';
+    document.getElementById('ws-stat-views').textContent  = '—';
+    wsFill('ws-pages', [], 'Traffic unavailable');
+    wsFill('ws-countries', [], 'Traffic unavailable');
+    N.textContent = 'Traffic figures unavailable — ' + msg + '. Enquiry figures below are unaffected.';
+    N.style.display = '';
+  };
+  try {
+    const res  = await fetch(SCC_WORKER + '/cf-analytics?days=' + WS_DAYS, { headers: blobAuthHeaders() });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 501) return fail('the Cloudflare token is not set on the Worker');
+    if (res.status === 403) return fail('this is limited to nuccol.co.uk staff accounts');
+    if (!res.ok)            return fail(data.detail || data.error || ('HTTP ' + res.status));
+
+    document.getElementById('ws-stat-visits').textContent = (data.visits || 0).toLocaleString();
+    document.getElementById('ws-stat-views').textContent  = (data.pageViews || 0).toLocaleString();
+    wsFill('ws-pages',     (data.byPath || []).map(r => [r.path || '/', r.views]),   'No page data yet');
+    wsFill('ws-countries', (data.byCountry || []).map(r => [r.country || '—', r.visits]), 'No country data yet');
+  } catch (e) {
+    fail('the Worker could not be reached');
+  }
 }
 
 /* Site Visits comes from Cloudflare Web Analytics, not Supabase. The account
