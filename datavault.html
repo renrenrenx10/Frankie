@@ -626,6 +626,19 @@ button.copill:hover { border-color:currentColor; }
             agent's, so the map pin uses the trading postcode where there is one.</p>
         </section>
 
+        <!-- ══ COMPANIES HOUSE ══════════════════════════════════════════ -->
+        <section class="card">
+          <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+            <h2 class="h2" style="flex:999 1 auto;margin:0">Companies House</h2>
+            <button class="btn btn-outline btn-sm" style="flex:0 0 auto"
+                    onclick="refreshChForRecord()">Refresh from Companies House</button>
+          </div>
+          <div id="c-chpanel" style="margin-top:11px"></div>
+          <p class="text-faint" style="margin:11px 0 0;font-size:11.5px;line-height:1.5">
+            Read-only: these come from Companies House, not from anyone here. Previous names are what the
+            registration was called before — searching one of them now finds this company.</p>
+        </section>
+
       </main>
 
       <aside style="flex:1 1 282px;min-width:252px;display:flex;flex-direction:column;gap:13px">
@@ -1025,6 +1038,19 @@ button.copill:hover { border-color:currentColor; }
           <button class="btn btn-outline btn-sm" onclick="mgBankAllClean()">Bank all with no decision</button>
           <button class="btn btn-primary btn-sm" onclick="mgApplyBanked()">Apply banked</button>
         </div>
+      </div>
+      <div class="card" style="margin-bottom:13px">
+        <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div style="flex:999 1 300px;min-width:0">
+            <h2 class="h2" style="margin:0">Duplicate tags</h2>
+            <p class="text-faint" style="margin:4px 0 0;font-size:11.5px;line-height:1.5">
+              The same capability, accreditation, market, service or commodity filed against one company more
+              than once. Nothing reads these twice, but they inflate every count and make a record look
+              like it says more than it does.</p>
+          </div>
+          <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="dtScan()">Scan</button>
+        </div>
+        <div id="dt-out" style="margin-top:11px"></div>
       </div>
       <div class="card"><div id="mg-rows"></div></div>
     </div>
@@ -2323,6 +2349,7 @@ function renderCompany(company) {
   document.getElementById('c-scrls-list').innerHTML = isNew
     ? '<div class="text-faint" style="font-size:12px">Save the company first</div>' : '';
 
+  renderChPanel(c);
   renderMiniMap(c);
   renderElsewhere(c);
   refreshCompleteness();
@@ -6424,6 +6451,229 @@ async function mgApplyBanked() {
   toast(`${ok} merged${failed ? `, ${failed} could not be applied` : ''}${warned ? `, ${warned} to look at` : ''}`,
         failed ? 'warning' : 'success');
   setTimeout(() => renderMergeList(), 2500);
+}
+
+/* ── Companies House, on the record ───────────────────────────────────────
+   Four columns have existed on the Companies list all along and nothing has
+   ever displayed them, so there was no way to see whether a refresh had
+   landed — or to notice that a company had been dissolved. Read-only, because
+   these are Companies House's answers and the only honest way to change one is
+   to ask Companies House again. */
+function renderChPanel(c) {
+  const el = document.getElementById('c-chpanel');
+  if (!el) return;
+  const prev = str(c.CH_PrevNames).split('|').map(x => x.trim()).filter(Boolean);
+  const status = str(c.CH_Status);
+  const dead = /dissolved|liquidation|receivership|administration|closed/i.test(status);
+  const rows = [
+    ['Registered name', esc(str(c.CH_Name))],
+    ['Status', status
+      ? `<span class="pill ${dead ? 'warn' : 'ok'}">${esc(status)}</span>`
+      : ''],
+    ['Previous names', prev.length
+      ? prev.map(x => esc(x)).join('<br>')
+      : (str(c.CH_LastUpdate) ? '<span class="text-faint">none on record</span>' : '')],
+    ['Last checked', str(c.CH_LastUpdate) ? esc(fmtDate(c.CH_LastUpdate)) : ''],
+  ].filter(x => x[1]);
+
+  if (!rows.length) {
+    el.innerHTML = str(c.RegisteredNumber)
+      ? `<span class="text-faint" style="font-size:12px">Nothing pulled yet. Refresh to fetch the registered
+          name, status and any previous names for ${esc(str(c.RegisteredNumber))}.</span>`
+      : `<span class="text-faint" style="font-size:12px">No Companies House number on this record, so there is
+          nothing to look up. Add one under Core first.</span>`;
+    return;
+  }
+  el.innerHTML = `<div style="font-size:12px;color:#2b3b4e;line-height:1.7">` +
+    rows.map(([k, v]) => `<div style="display:flex;gap:10px;padding:3px 0">
+        <span class="text-faint" style="flex:0 0 128px">${esc(k)}</span>
+        <span style="flex:999 1 auto;min-width:0">${v}</span></div>`).join('') + `</div>` +
+    (dead ? `<div class="note warn" style="margin-top:9px"><strong>Companies House says ${esc(status)}.</strong>
+        Worth checking before this firm goes into an assessment.</div>` : '');
+}
+
+async function refreshChForRecord() {
+  const c = state.selectedCompany;
+  if (!c?.ID) { toast('Save the company first', 'warning'); return; }
+  const num = str(c.RegisteredNumber);
+  if (!num) { toast('No Companies House number on this record to look up', 'warning'); return; }
+  showLoading(true);
+  try {
+    const prof = await wChProfile(num);
+    if (!prof) throw new Error(`Companies House returned nothing for ${num} — the number may be wrong, ` +
+      `or the member session may have expired.`);
+    const body = {
+      CH_Name: prof.name, CH_Status: prof.status, CH_RegAddress: prof.regAddress,
+      CH_PrevNames: prof.prevNames, CH_LastUpdate: new Date().toISOString(),
+      field_23: new Date().toISOString(),
+      field_24: str(currentUser?.name || currentUser?.username) || 'DataVault',
+    };
+    await spPatch('Companies', c.ID, body);
+    const merged = normaliseCompany({ ...c, ...body });
+    state.selectedCompany = merged;
+    const i = state.companies.findIndex(x => x.ID === c.ID);
+    if (i >= 0) state.companies[i] = merged;
+    renderCompany(merged);
+    const n = prof.prevNames ? prof.prevNames.split(' | ').length : 0;
+    toast(`${prof.name || num} · ${prof.status || 'no status'}` +
+          (n ? ` · ${n} previous name${n === 1 ? '' : 's'}` : ' · no previous names'), 'success');
+  } catch (e) { toast('Stopped: ' + e.message, 'error'); }
+  showLoading(false);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   DUPLICATE TAGS
+   ──────────────────────────────────────────────────────────────────────────
+   17,538 rows across five junction lists record a tag that is already on the
+   same company — about a third of every tag in the vault, across roughly half
+   the companies. They are not a merge artefact: Angle Ring held 17 capability
+   rows for 11 distinct capabilities before anything was merged.
+
+   Keeping the lowest row id is safe here. 2,729 duplicate sets have two live
+   lookup ids and 3,127 have two dead ones, but NONE is mixed, so the choice
+   never falls between a resolvable row and an unresolvable one. And nothing in
+   the estate resolves those ids anyway: DataVault's search index stores names
+   in a Set, scc.html matches on names, DangerMouse and the registry never
+   mention them.
+
+   Nothing is archived row by row, because deleting one of two identical rows
+   loses no information — the surviving twin still says it. One archive row per
+   list records what went, so the run itself is auditable.
+   ══════════════════════════════════════════════════════════════════════════ */
+const DT_LISTS = [
+  ['Company_Capabilities',   'CapabilityName_Ref'],
+  ['Company_Accreditations', 'AccreditationName_Ref'],
+  ['Company_Markets',        'MarketName_Ref'],
+  ['Company_Services',       'ServiceName_Ref'],
+  ['Company_Commodities',    'CommodityName_Ref'],
+];
+
+const dt = { plan: null, running: false, stop: false };
+
+function dtOut(html) { const el = document.getElementById('dt-out'); if (el) el.innerHTML = html; }
+
+async function dtScan() {
+  if (dt.running) return;
+  dt.running = true;
+  dtOut('<span class="text-faint" style="font-size:12px">Reading the junction lists…</span>');
+  const plan = [];
+  try {
+    for (const [list, nameCol] of DT_LISTS) {
+      dtOut(`<span class="text-faint" style="font-size:12px">Reading ${esc(list)}…</span>`);
+      let rows;
+      try { rows = await spGetAll(list, `ID,CompanyID_Ref,${nameCol}`, '', 50000); }
+      catch (e) { plan.push({ list, error: e.message }); continue; }
+      const seen = new Map();          // company|name -> lowest row id
+      const kill = [];
+      for (const r of rows) {
+        const co = str(r.CompanyID_Ref), nm = str(r[nameCol]).toLowerCase();
+        if (!co || !nm) continue;
+        const k = co + '|' + nm;
+        const keep = seen.get(k);
+        if (keep === undefined) { seen.set(k, r.ID); continue; }
+        if (r.ID < keep) { seen.set(k, r.ID); kill.push(keep); }
+        else kill.push(r.ID);
+      }
+      const firms = new Set();
+      for (const k of seen.keys()) firms.add(k.split('|')[0]);
+      plan.push({ list, nameCol, total: rows.length, kill, firms: firms.size });
+    }
+    dt.plan = plan;
+    dtRenderPlan();
+  } catch (e) {
+    dtOut(`<div class="note bad">Could not read the lists: ${esc(e.message)}</div>`);
+  }
+  dt.running = false;
+}
+
+function dtRenderPlan() {
+  const plan = dt.plan || [];
+  const total = plan.reduce((n, p) => n + (p.kill ? p.kill.length : 0), 0);
+  const rows = plan.map(p => p.error
+    ? `<tr><td style="padding:5px 8px;font-size:11.5px">${esc(p.list)}</td>
+         <td colspan="2" style="padding:5px 8px;font-size:11.5px;color:#a8650a">${esc(p.error)}</td></tr>`
+    : `<tr><td style="padding:5px 8px;font-size:11.5px">${esc(p.list)}</td>
+         <td style="padding:5px 8px;font-size:11.5px;text-align:right">${p.total.toLocaleString()}</td>
+         <td style="padding:5px 8px;font-size:11.5px;text-align:right;font-weight:600">${p.kill.length.toLocaleString()}</td></tr>`
+  ).join('');
+  dtOut(`<table style="width:100%;border-collapse:collapse">
+      <tr><th style="text-align:left;padding:5px 8px;font-size:11px;color:#7b8ea1">List</th>
+          <th style="text-align:right;padding:5px 8px;font-size:11px;color:#7b8ea1">Rows</th>
+          <th style="text-align:right;padding:5px 8px;font-size:11px;color:#7b8ea1">Redundant</th></tr>
+      ${rows}</table>` +
+    (total
+      ? `<div class="note warn" style="margin-top:11px"><strong>${total.toLocaleString()} rows would be deleted.</strong>
+           Each is an exact repeat of a tag that stays on the same company, so nothing a record says changes.
+           Not reversible row by row — a summary of the run is written to ${esc(MG_ARCHIVE_LIST)}.</div>
+         <div style="margin-top:9px;display:flex;gap:7px;flex-wrap:wrap">
+           <button class="btn btn-primary btn-sm" onclick="dtApply()">Delete the ${total.toLocaleString()} redundant rows</button>
+           <button class="btn btn-outline btn-sm" onclick="dtScan()">Re-scan</button>
+         </div>`
+      : `<div class="note ok" style="margin-top:11px">No duplicates found.</div>`));
+}
+
+function dtStop() { dt.stop = true; toast('Stopping after this list', 'warning'); }
+
+async function dtApply() {
+  if (dt.running || !dt.plan) return;
+  const total = dt.plan.reduce((n, p) => n + (p.kill ? p.kill.length : 0), 0);
+  if (!total) return;
+  if (!confirm(`Delete ${total.toLocaleString()} redundant tag rows?\n\n` +
+    `Every one is an exact repeat of a tag that stays on the same company, so no record loses a capability, ` +
+    `accreditation, market, service or commodity.\n\nThis runs list by list and can be stopped between lists.`)) return;
+
+  dt.running = true; dt.stop = false;
+  let done = 0, failed = 0;
+  const log = m => {
+    const el = document.getElementById('dt-log');
+    if (el) el.innerHTML = m + '<br>' + el.innerHTML;
+  };
+  dtOut(`<div style="display:flex;gap:7px;align-items:center;flex-wrap:wrap">
+      <button class="btn btn-outline btn-sm" onclick="dtStop()">Stop after this list</button>
+      <span id="dt-count" class="text-faint" style="font-size:12px">starting…</span></div>
+    <div id="dt-log" style="font-size:12px;color:#2b3b4e;line-height:1.7;margin-top:9px"></div>`);
+
+  for (const p of dt.plan) {
+    if (dt.stop) { log('<strong>Stopped.</strong>'); break; }
+    if (p.error || !p.kill.length) continue;
+    try {
+      await spPost(MG_ARCHIVE_LIST, {
+        Title: `Duplicate tags removed — ${p.list}`,
+        CompanyID_Ref: 0, ItemID_Ref: 0, MergedInto: 0,
+        ArchivedOn: new Date().toISOString(),
+        ArchivedBy: str(currentUser?.name || currentUser?.username) || 'DataVault',
+        RecordJSON: JSON.stringify({ list: p.list, rowsBefore: p.total, deleted: p.kill.length,
+                                     rule: 'kept the lowest row id per company+tag' }),
+        TagsJSON: JSON.stringify(p.kill),
+      });
+    } catch (e) {
+      log(`<span class="pill warn">skipped</span> ${esc(p.list)} — could not write the archive row: ${esc(e.message)}`);
+      continue;
+    }
+    let n = 0;
+    for (const id of p.kill) {
+      /* Checked per row, not per list. Company_Markets alone is 6,021 deletes;
+         a stop that only landed between lists would have been no stop at all.
+         A run cut short leaves the data consistent — every row removed was a
+         repeat — and re-scanning picks up whatever is left. */
+      if (dt.stop) break;
+      try { await spDelete(p.list, id); n++; done++; }
+      catch (e) { failed++; }
+      if (n % 25 === 0) {
+        const el = document.getElementById('dt-count');
+        if (el) el.textContent = `${done.toLocaleString()} of ${total.toLocaleString()} deleted` +
+          (failed ? ` · ${failed} failed` : '');
+      }
+    }
+    log(`<span class="pill ${dt.stop ? 'warn' : 'ok'}">${dt.stop ? 'stopped' : 'done'}</span> ` +
+        `${esc(p.list)} — ${n.toLocaleString()} of ${p.kill.length.toLocaleString()} removed`);
+  }
+  const el = document.getElementById('dt-count');
+  if (el) el.textContent = `${done.toLocaleString()} deleted${failed ? ` · ${failed} failed` : ''}`;
+  toast(`${done.toLocaleString()} redundant tag rows removed${failed ? `, ${failed} failed` : ''}`,
+        failed ? 'warning' : 'success');
+  dt.running = false;
+  dt.plan = null;
 }
 
 </script>
