@@ -3014,6 +3014,49 @@ async function wClaude(prompt, maxTokens = 1200) {
   return (d?.content || []).map(b => b.text || '').join('').trim();
 }
 
+/* The search endpoint returns a name, a number, a status and an address, and
+   nothing else — which is why nothing in DataVault has ever filled CH_Name,
+   CH_Status, CH_RegAddress or CH_PrevNames. Previous names live on the company
+   PROFILE, /company/<number>, which the Worker already proxies and which
+   nothing in the estate had called before.
+
+   The stored format is matched exactly — "NAME (from – to)" joined by " | ",
+   with an en-dash — because 1,927 records already hold it that way and
+   mgChFacts() reads it when deciding whether a merge is a genuine rename. */
+/* Companies House numbers are always 8 characters. A plain number pads with
+   leading zeros (7924210 -> 07924210); a prefixed one pads after the letters
+   (SC65519 -> SC065519). Padding the whole string would have produced
+   "0SC65519" and 404'd every Scottish and Northern Irish company. */
+function mgChPad(v) {
+  const n = str(v).replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  if (!n) return '';
+  if (/^\d+$/.test(n)) return n.padStart(8, '0');
+  const m = n.match(/^([A-Z]+)(\d+)$/);
+  return m ? m[1] + m[2].padStart(8 - m[1].length, '0') : n;
+}
+
+async function wChProfile(number) {
+  const token = supaToken();
+  const num = mgChPad(number);
+  if (!token || !num) return null;
+  try {
+    const r = await fetch(`${WORKER}/ch/company/${encodeURIComponent(num)}`,
+                          { headers: { Authorization: 'Bearer ' + token } });
+    if (!r.ok) return null;
+    const d = await r.json();
+    const a = d.registered_office_address || {};
+    const prev = (d.previous_company_names || [])
+      .map(x => `${str(x.name)} (${str(x.effective_from)} \u2013 ${str(x.ceased_on)})`)
+      .join(' | ');
+    return {
+      name: str(d.company_name), status: str(d.company_status), number: str(d.company_number),
+      regAddress: [a.premises, a.address_line_1, a.address_line_2, a.locality, a.region, a.postal_code, a.country]
+                    .map(str).filter(Boolean).join(', '),
+      prevNames: prev, created: str(d.date_of_creation),
+    };
+  } catch { return null; }
+}
+
 async function wCompaniesHouse(name) {
   const token = supaToken();
   if (!token) return null;
@@ -3185,12 +3228,17 @@ async function startScrape() {
     if (/^unclear$/i.test(overview.trim())) overview = '';
 
     const ch = await wCompaniesHouse(str(c.Title));
+    /* Prefer the number already on the record — a name search can land on the
+       wrong firm, and the profile is only as good as the number it is given. */
+    const prof = await wChProfile(str(c.RegisteredNumber) || (ch && ch.number));
 
     state.varScrapeRow = {
       Name: '', Website: c.Website,
       CHNumber: ch?.number || '', Address: ch?.address || '',
       Postcode: ch?.postcode || '', Overview: overview,
       chStatus: ch?.status || '', chTitle: ch?.title || '',
+      ChName: prof?.name || '', ChStatus: prof?.status || '',
+      ChRegAddress: prof?.regAddress || '', ChPrevNames: prof?.prevNames || '',
       caps:   matchVocabulary(text, state.capabilities),
       coms:   matchVocabulary(text, state.commodities),
       acreds: matchVocabulary(text, state.accreditations),
@@ -3295,6 +3343,12 @@ const SCRAPE_ROWS = [
   { key:'ch',       label:'Companies House no', from:'CHNumber',  field:'field_8',  current:c => c.RegisteredNumber },
   { key:'address',  label:'Address',            from:'Address',   field:'field_25', current:c => c.Address },
   { key:'postcode', label:'Postcode',           from:'Postcode',  field:'field_4',  current:c => c.Postcode },
+  /* Straight from the Companies House profile. All four columns exist on the
+     list and nothing in this app has ever written them. */
+  { key:'chname',   label:'Registered name',        from:'ChName',       field:'CH_Name',       current:c => c.CH_Name },
+  { key:'chstatus', label:'Companies House status', from:'ChStatus',     field:'CH_Status',     current:c => c.CH_Status },
+  { key:'chreg',    label:'Registered office',      from:'ChRegAddress', field:'CH_RegAddress', current:c => c.CH_RegAddress },
+  { key:'chprev',   label:'Previous names',         from:'ChPrevNames',  field:'CH_PrevNames',  current:c => c.CH_PrevNames },
 ];
 
 const TAG_GROUPS = [
@@ -3443,6 +3497,8 @@ async function applyScrapedData() {
 
   const body = {};
   for (const row of SCRAPE_ROWS) if (a[row.key]) body[row.field] = str(r[row.from]);
+  /* If anything came from Companies House, record when it was read. */
+  if (['chname','chstatus','chreg','chprev'].some(k => a[k])) body.CH_LastUpdate = new Date().toISOString();
   const tags = Object.keys(a).filter(k => a[k] && k.startsWith('tag:'))
     .map(k => { const [, type, ...rest] = k.split(':'); return { type, value: rest.join(':') }; });
 
