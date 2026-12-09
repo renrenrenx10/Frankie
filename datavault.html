@@ -5640,6 +5640,126 @@ function renderMergeDetail() {
   mdRenderActions(g, plan, ch);
 }
 
+/* ── The registered office ────────────────────────────────────────────────
+   CH_RegAddress holds Companies House's own registered address as one string,
+   and it is populated on 3,333 records. The structured RegAddress / RegCity /
+   RegPostcode fields are filled on exactly ONE of them, so the data is there
+   and has nowhere to go.
+
+   It is NOT automatically a site. On 63% of records the registered postcode
+   matches the trading one, so it is where they work; on the other 37% it is an
+   accountant or a head office — WS10 7WP is the registered office of 16
+   companies in this database. So filling the fields is offered freely and
+   adding it as a site is opt-in, with a warning when the postcode is shared. */
+const MG_PC_RE = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/;
+const MG_COUNTRY_RE = /^(england|scotland|wales|northern ireland|united kingdom|uk)$/i;
+const MG_COUNTIES = new Set(['avon','bedfordshire','berkshire','bristol','buckinghamshire','cambridgeshire',
+ 'cheshire','cleveland','clwyd','cornwall','cumbria','derbyshire','devon','dorset','durham','county durham',
+ 'dyfed','east riding of yorkshire','east sussex','essex','gloucestershire','greater london','greater manchester',
+ 'gwent','gwynedd','hampshire','herefordshire','hertfordshire','humberside','isle of wight','kent','lancashire',
+ 'leicestershire','lincolnshire','merseyside','mid glamorgan','middlesex','norfolk','north humberside',
+ 'north yorkshire','northamptonshire','northumberland','nottinghamshire','oxfordshire','powys','rutland',
+ 'shropshire','somerset','south glamorgan','south humberside','south yorkshire','staffordshire','suffolk',
+ 'surrey','tyne and wear','warwickshire','west glamorgan','west midlands','west sussex','west yorkshire',
+ 'wiltshire','worcestershire','aberdeenshire','angus','argyll','ayrshire','banffshire','berwickshire',
+ 'caithness','dumfriesshire','dunbartonshire','east lothian','fife','inverness-shire','kincardineshire',
+ 'lanarkshire','midlothian','moray','perthshire','renfrewshire','ross-shire','roxburghshire','stirlingshire',
+ 'sutherland','west lothian','wigtownshire','antrim','armagh','down','fermanagh','londonderry','tyrone',
+ 'carmarthenshire','ceredigion','denbighshire','flintshire','monmouthshire','pembrokeshire','wrexham',
+ 'anglesey','conwy','merseyside','nottingham','derby','leicester']);
+function mgIsCounty(part) {
+  const k = str(part).toLowerCase().replace(/\s+/g, ' ').trim();
+  return MG_COUNTIES.has(k) || /shire$/.test(k);
+}
+
+function mgParseRegAddress(raw) {
+  const text = str(raw);
+  if (!text) return null;
+  const m = text.toUpperCase().match(MG_PC_RE);
+  const postcode = m ? `${m[1]} ${m[2]}` : '';
+  let parts = text.split(',').map(x => x.trim()).filter(Boolean)
+                  .filter(x => !MG_COUNTRY_RE.test(x));
+  /* drop the part that is only the postcode */
+  parts = parts.filter(x => !(postcode && x.toUpperCase().replace(/\s+/g, '') === postcode.replace(/\s+/g, '')));
+  /* a part may END with the postcode — trim it off rather than losing the street */
+  parts = parts.map(x => x.replace(MG_PC_RE, '').replace(/[\s,]+$/, '').trim()).filter(Boolean);
+  /* The part before the postcode is as often the county as the town —
+     "Towcester, Northamptonshire, NN12 8GX" was landing Northamptonshire in
+     City. A county is recognisable, so take it as one and let the part before
+     it be the town. Anything unrecognised stays the town and county is left
+     blank, because a guessed county is worse than an empty one. */
+  let county = '';
+  if (parts.length > 1 && mgIsCounty(parts[parts.length - 1])) {
+    county = parts.pop();
+  }
+  const city = parts.length > 1 ? parts[parts.length - 1] : (parts[0] || '');
+  const address = (parts.length > 1 ? parts.slice(0, -1) : []).join(', ');
+  return { address, city, county, postcode, raw: text };
+}
+
+/* How many other companies share this registered postcode. A high count means
+   an agent's address, not premises. */
+function mgRegShared(postcode) {
+  const k = str(postcode).toUpperCase().replace(/\s+/g, '');
+  if (!k) return 0;
+  let n = 0;
+  for (const c of (state.companies || [])) {
+    const m = str(c.CH_RegAddress).toUpperCase().match(MG_PC_RE);
+    if (m && (m[1] + m[2]) === k) n++;
+  }
+  return n;
+}
+
+function mgRegOffice(rec) {
+  const p = mgParseRegAddress(rec.CH_RegAddress);
+  if (!p) return null;
+  const trading = str(rec.Postcode).toUpperCase().replace(/\s+/g, '');
+  const reg = p.postcode.replace(/\s+/g, '');
+  return { ...p, matchesTrading: !!reg && reg === trading, shared: mgRegShared(p.postcode),
+           alreadyFilled: !!str(rec.RegAddress) || !!str(rec.RegPostcode) };
+}
+
+/* Writes the registered address onto the record, and optionally files it as a
+   site as well. Only ever touches the Reg* fields — the trading address is
+   left alone. */
+async function mgAddRegAddress(recId, alsoSite) {
+  const g = mg.open; if (!g) return;
+  const rec = g.recs.find(r => r.ID === Number(recId));
+  if (!rec) return;
+  const o = mgRegOffice(rec);
+  if (!o) { toast('No Companies House address on this record', 'warning'); return; }
+  const key = companyTagKey(rec);
+  showLoading(true);
+  try {
+    const body = {
+      [MG_F.RegAddress]: o.address, [MG_F.RegCity]: o.city,
+      [MG_F.RegCounty]: o.county, [MG_F.RegPostcode]: o.postcode,
+    };
+    await spPatch('Companies', rec.ID, body);
+    const merged = normaliseCompany({ ...rec, RegAddress:o.address, RegCity:o.city,
+                                      RegCounty:o.county, RegPostcode:o.postcode });
+    const i = state.companies.findIndex(x => x.ID === rec.ID);
+    if (i >= 0) state.companies[i] = merged;
+    const j = g.recs.findIndex(x => x.ID === rec.ID);
+    if (j >= 0) g.recs[j] = merged;
+
+    if (alsoSite) {
+      if (!key) throw new Error('registered address saved, but the site needs a CompanyID and this record has none');
+      await spPost(MG_SITES_LIST, {
+        Title: `${key} — ${o.postcode || o.city}`.slice(0, 250),
+        CompanyID_Ref: Number(key),
+        SiteName: o.city || 'Registered office',
+        Address: o.address, City: o.city, County: o.county, Postcode: o.postcode,
+        SiteType: 'Registered only', Source: 'Companies House',
+        FromCompanyID: Number(key) || 0, IsPrimary: false,
+      });
+    }
+    toast(alsoSite ? 'Registered address saved and filed as a site' : 'Registered address saved to the record', 'success');
+    renderMergeDetail();
+  } catch (e) { toast('Stopped: ' + e.message, 'error'); }
+  showLoading(false);
+}
+
 function mdRenderPrimary(g, plan) {
   document.getElementById('md-primary').innerHTML =
     `<div style="display:flex;flex-wrap:wrap;gap:9px">` +
@@ -5684,7 +5804,43 @@ function mdRenderAddresses(g, plan) {
       }).join('') + `</div></div>`;
   }).join('') +
   `<div class="text-faint" style="font-size:11px;margin-top:9px">
-     Sites are written to Company_Sites against the record you keep, each carrying the CompanyID it came from.</div>`;
+     Sites are written to Company_Sites against the record you keep, each carrying the CompanyID it came from.</div>`
+  + mdRegOfficeBlock(g, plan);
+}
+
+/* The registered office, offered separately from the trading addresses above
+   because it is a legal address, not necessarily premises. */
+function mdRegOfficeBlock(g, plan) {
+  const rec = plan.primary;
+  const o = mgRegOffice(rec);
+  if (!o) return '';
+  const line = [o.address, o.city, o.postcode].filter(Boolean).join(', ');
+  let note, tone;
+  if (o.shared > 3) {
+    note = `This registered office is shared with ${o.shared - 1} other companies in the vault — usually an ` +
+           `accountant or a formation agent rather than premises. Worth saving to the record, rarely worth adding as a site.`;
+    tone = 'warn';
+  } else if (o.matchesTrading) {
+    note = 'Same postcode as the trading address, so this is where they actually are. Adding it as a site would duplicate what is already above.';
+    tone = '';
+  } else {
+    note = 'A different postcode from the trading address. It may be a head office worth keeping as a site, or just where the paperwork goes.';
+    tone = 'warn';
+  }
+  return `<div style="margin-top:15px;padding-top:13px;border-top:1px solid var(--line)">
+      <div style="font-size:12px;font-weight:600;color:#10243a">Registered office, from Companies House</div>
+      <div style="font-size:12.5px;color:#2b3b4e;margin-top:4px">${esc(line) || '<span class="text-faint">could not be read</span>'}</div>
+      <div class="text-faint" style="font-size:11px;margin-top:3px">on ${esc(str(rec.Title))}${
+        o.alreadyFilled ? ' · already on the record' : ' · not yet on the record'}</div>
+      ${note ? `<div class="note ${tone}" style="margin-top:8px">${esc(note)}</div>` : ''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:9px">
+        <button class="btn btn-outline btn-sm" onclick="mgAddRegAddress(${rec.ID},false)">
+          ${o.alreadyFilled ? 'Save it again' : 'Save to the record'}</button>
+        <button class="btn btn-outline btn-sm" onclick="mgAddRegAddress(${rec.ID},true)">Save and add as a site</button>
+      </div>
+      <div class="text-faint" style="font-size:11px;margin-top:6px">
+        Writes the RegAddress fields only. The trading address above is not touched.</div>
+    </div>`;
 }
 
 function mdRenderFrankie(g, plan) {
