@@ -1048,6 +1048,10 @@ button.copill:hover { border-color:currentColor; }
         <div id="md-primary"></div>
       </div>
       <div class="card" style="margin-bottom:13px">
+        <h2 class="h2" id="md-frankie-h">Links from Frankie</h2>
+        <div id="md-frankie"></div>
+      </div>
+      <div class="card" style="margin-bottom:13px">
         <h2 class="h2" id="md-conflicts-h">Fields that disagree</h2>
         <div id="md-conflicts"></div>
       </div>
@@ -5361,7 +5365,7 @@ async function mgOpen(ch) {
   mg.open = g;
   navigate('mergeDetail');
   showLoading(true);
-  try { await mgLoadGroupRows(g); renderMergeDetail(); }
+  try { await mgLoadGroupRows(g); await mgLoadFrankieLinks(g); renderMergeDetail(); }
   catch (e) { toast('Could not read this group\'s tags: ' + e.message, 'error'); }
   showLoading(false);
 }
@@ -5413,6 +5417,61 @@ async function mgLoadGroupRows(g) {
   return out;
 }
 
+/* nr_companies is a SECOND company database, not a mirror of this one.
+   NuclearReady and the member portal read it; scc.html inserts and updates it
+   directly. The bridge is nr_companies.sharepoint_company_id, holding either
+   'SP<item id>' or a bare CompanyID, resolved by scc.html's spResolveCompanyItem.
+
+   That resolver looks up a bare CompanyID with `field_1 eq <key>`. Because a
+   merge deliberately leaves the absorbed record in place, the lookup still
+   SUCCEEDS afterwards — so Frankie carries on pushing that company's tags to a
+   record this app now hides. A broken link throws an error somebody notices;
+   this one writes silently to a dead record. Hence the check. */
+async function mgLoadFrankieLinks(g) {
+  const cached = mg.rows[g.ch];
+  if (cached && cached.frankie !== undefined) return cached.frankie;
+  const keys = [];
+  for (const r of g.recs) {
+    const k = companyTagKey(r);
+    if (k) keys.push(String(k));
+    if (r.ID) keys.push('SP' + r.ID);
+  }
+  let out;
+  if (!keys.length) {
+    out = { ok: true, rows: [] };
+  } else {
+    const c = supaClient();
+    if (!c) {
+      out = { ok: false, why: 'the Supabase client is not loaded on this page' };
+    } else {
+      if (!supaToken()) await restoreSupaSession();
+      try {
+        const { data, error } = await c.from('nr_companies')
+          .select('id,name,sharepoint_company_id,hidden')
+          .in('sharepoint_company_id', keys);
+        out = error ? { ok: false, why: error.message } : { ok: true, rows: data || [] };
+      } catch (e) {
+        out = { ok: false, why: e.message };
+      }
+    }
+  }
+  if (cached) cached.frankie = out;
+  return out;
+}
+
+/* Which of those links point at a record this merge would absorb. */
+function mgFrankieAtRisk(g, plan) {
+  const f = (mg.rows[g.ch] || {}).frankie;
+  if (!f || !f.ok) return [];
+  const doomed = new Set();
+  for (const r of plan.absorbed) {
+    const k = companyTagKey(r);
+    if (k) doomed.add(String(k));
+    if (r.ID) doomed.add('SP' + r.ID);
+  }
+  return f.rows.filter(x => doomed.has(String(x.sharepoint_company_id)));
+}
+
 function mgTagCounts(c) {
   const g = mg.open;
   const cached = g && mg.rows[g.ch];
@@ -5460,6 +5519,42 @@ function renderMergeDetail() {
             ${on ? '<strong>Keeping this one</strong>' : 'Keep this one instead'}</div>
         </button>`;
     }).join('') + `</div>`;
+
+  /* Frankie links */
+  const fk = (mg.rows[g.ch] || {}).frankie;
+  const risk = mgFrankieAtRisk(g, plan);
+  const fh = document.getElementById('md-frankie-h');
+  const fe = document.getElementById('md-frankie');
+  if (fe) {
+    if (!fk) {
+      fh.textContent = 'Links from Frankie';
+      fe.innerHTML = '<span class="text-faint" style="font-size:12px">Checking…</span>';
+    } else if (!fk.ok) {
+      fh.textContent = 'Links from Frankie — not checked';
+      fe.innerHTML = `<div class="note warn"><strong>Could not check.</strong>
+        ${esc(fk.why || 'no reason given')}. Frankie keeps its own company list and links back to this one.
+        Merging without this answer risks leaving a link pointing at the record you absorb.</div>`;
+    } else if (!fk.rows.length) {
+      fh.textContent = 'Links from Frankie (0)';
+      fe.innerHTML = '<span class="text-faint" style="font-size:12px">Nothing in Frankie links to any of these records.</span>';
+    } else if (!risk.length) {
+      fh.textContent = `Links from Frankie (${fk.rows.length})`;
+      fe.innerHTML = `<div style="font-size:12px;color:#2b3b4e;line-height:1.7">` +
+        fk.rows.map(r => `${esc(str(r.name))} <span class="text-faint">&rarr; ${esc(str(r.sharepoint_company_id))}</span>`).join('<br>') +
+        `</div><div class="text-faint" style="font-size:11px;margin-top:6px">
+          All point at the record you are keeping, so nothing needs re-linking.</div>`;
+    } else {
+      fh.textContent = `Links from Frankie (${fk.rows.length}, ${risk.length} need re-linking)`;
+      fe.innerHTML = `<div class="note bad"><strong>${risk.length} Frankie
+        ${risk.length === 1 ? 'company links' : 'companies link'} to a record this merge absorbs.</strong>
+        The absorbed record is left in place, so Frankie's lookup will keep succeeding and keep pushing tags
+        to a record this app now hides — silently. Re-link ${risk.length === 1 ? 'it' : 'them'} in Frankie to
+        CompanyID ${esc(str(companyTagKey(plan.primary)))} after merging.</div>
+        <div style="font-size:12px;color:#2b3b4e;line-height:1.7;margin-top:9px">` +
+        risk.map(r => `${esc(str(r.name))} <span class="text-faint">&rarr; linked to ${esc(str(r.sharepoint_company_id))}</span>`).join('<br>') +
+        `</div>`;
+    }
+  }
 
   /* Conflicts */
   const ch = document.getElementById('md-conflicts');
@@ -5541,6 +5636,11 @@ async function mgApplyGroup(g) {
     `There is no ${MG_ARCHIVE_LIST} list, so there is nowhere to put the records this merge absorbs.`);
 
   const rows = await mgLoadGroupRows(g);
+  /* Bulk apply reaches groups that were never opened, so the Frankie check has
+     to happen here too. Without this line an unopened group reports "no links"
+     because none were ever fetched — a silent pass on the exact thing this
+     check exists to catch. */
+  await mgLoadFrankieLinks(g);
 
   /* 1 — archive every absorbed record whole, before anything changes */
   for (const rec of plan.absorbed) {
@@ -5598,6 +5698,13 @@ async function mgApplyGroup(g) {
     if (state.selectedCompany?.ID === primary.ID) state.selectedCompany = merged;
   }
 
+  const fkRows = mgFrankieAtRisk(g, plan);
+  for (const r of fkRows)
+    warnings.push(`Frankie: re-link "${str(r.name)}" (currently ${str(r.sharepoint_company_id)}) to CompanyID ${survivorKey}.`);
+  const fkState = (mg.rows[g.ch] || {}).frankie;
+  if (fkState && !fkState.ok)
+    warnings.push('Frankie links were not checked for this group — worth confirming nothing still points at the absorbed record.');
+
   for (const rec of plan.absorbed) mg.mergedItemIds.add(String(rec.ID));
   mg.done[g.ch] = true;
   delete mg.banked[g.ch];
@@ -5610,10 +5717,16 @@ async function mgApplyOne() {
   if (!g) return;
   if (mg.done[g.ch]) { toast('Already merged', 'warning'); return; }
   const plan = mgPlan(g);
+  const fk = (mg.rows[g.ch] || {}).frankie;
+  const risk = mgFrankieAtRisk(g, plan);
+  const frankieLine =
+    (fk && !fk.ok) ? `\n\nFrankie links could not be checked (${fk.why}). Merging blind risks leaving one pointing at an absorbed record.`
+    : risk.length  ? `\n\n${risk.length} Frankie compan${risk.length === 1 ? 'y links' : 'ies link'} to a record being absorbed and will need re-linking to CompanyID ${companyTagKey(plan.primary)}.`
+    : '';
   if (!confirm(
       `Merge ${plan.absorbed.length} record${plan.absorbed.length === 1 ? '' : 's'} into "${str(plan.primary.Title)}"?\n\n` +
       `${Object.keys(plan.fields).length} field(s) will be written to the record you are keeping.\n` +
-      `Absorbed records are archived, not deleted.`)) return;
+      `Absorbed records are archived, not deleted.` + frankieLine)) return;
   showLoading(true);
   try {
     const res = await mgApplyGroup(g);
