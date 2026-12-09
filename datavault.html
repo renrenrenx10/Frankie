@@ -1747,9 +1747,20 @@ function needsAttention(c) {
 
 /* Text match only — the set the facet counts are computed over, so the counts
    describe what is actually reachable from here. */
+/* Former names are the whole point of holding them: somebody asks for a firm
+   by the name they knew it by, which is often not the name on the record.
+   Searching "Boulting" found nothing while the record said BGEN, even with the
+   old name sitting in CH_PrevNames. 1,927 records carry one.
+
+   CH_Name and GroupName go in for the same reason — a registered name that
+   differs from the trading name, and "show me the Wartsila companies".
+   MainCommodityGroup comes out: the column was removed on 9 Dec, so it had
+   been contributing an empty string to every search since. */
 function textMatch(words, c) {
   if (!words.length) return true;
-  const hay = ((c.Title||'') + ' ' + (c.QuickDescription||'') + ' ' + (c.MainCommodityGroup||'')).toLowerCase();
+  const hay = ((c.Title||'') + ' ' + (c.QuickDescription||'') + ' ' +
+               (c.CH_Name||'') + ' ' + (c.CH_PrevNames||'') + ' ' +
+               (c.GroupName||'')).toLowerCase();
   return words.every(w => hay.includes(w));
 }
 
@@ -5153,6 +5164,8 @@ const MG_F = {
   Notes:'field_30', NuclearReference:'field_31', NuclearRefDate:'field_32',
   NuclearRefURL:'field_33',
   lat:'lat', lng:'lng', GroupName:'GroupName',
+  CH_Name:'CH_Name', CH_Status:'CH_Status', CH_RegAddress:'CH_RegAddress',
+  CH_PrevNames:'CH_PrevNames', CH_LastUpdate:'CH_LastUpdate',
   F4NStatus:'F4NStatus', F4NGrantedDate:'F4NGrantedDate', F4NExpiryDate:'F4NExpiryDate',
 };
 
@@ -5165,6 +5178,12 @@ const MG_ADDR_RIDES = ['lat','lng'];   // coordinates are derived from the addre
 const MG_REGADDR = ['RegAddress','RegCity','RegCounty','RegPostcode']; // from Companies House, follows primary
 const MG_UNION   = ['Notes','OtherAddresses','FlagComment'];
 const MG_AUTO    = ['RegionalIA','Employees','Turnover','Size'];    // taken from primary, no decision
+/* Same registration, so every record in the group describes the same company.
+   Carried across when the kept record is blank — on 5 of the 242 groups one
+   record has the previous names and another does not, and excluding these
+   entirely meant a merge could keep the empty one. Never overwritten: a value
+   already there came from the same source. */
+const MG_CH_FILL = ['CH_Name','CH_Status','CH_RegAddress','CH_PrevNames','CH_LastUpdate'];
 const MG_JUDGE   = ['Website','Email','QuickDescription','DataConfidenceLevel',
                     'RAGStatus','Flag','F4NCandidate','F4H2Candidate','GroupName',
                     'F4NStatus','F4NGrantedDate','F4NExpiryDate',
@@ -5420,6 +5439,12 @@ function mgPlan(g) {
       fields[MG_F[f]] = joined;
       unions.push({ label:f, count:parts.length });
     }
+  }
+
+  for (const f of MG_CH_FILL) {
+    if (str(primary[f])) continue;
+    const src = g.recs.find(r => str(r[f]));
+    if (src) { fields[MG_F[f]] = str(src[f]); gains.push({ label:f, value:str(src[f]), from:str(src.Title) }); }
   }
 
   /* Taken without asking: Roy, 9 Dec — these need verifying either way. */
@@ -5696,7 +5721,12 @@ function renderMergeDetail() {
              <span style="flex:999 1 auto;min-width:0">${k === 'Previous names' ? v : esc(v)}</span></div>`).join('') +
         `</div>`
       : '<span class="text-faint" style="font-size:12px">Nothing held on these records.</span>') +
-    `<div class="note ${ch.tone}" style="margin-top:11px">${esc(ch.verdict)}</div>`;
+    `<div class="note ${ch.tone}" style="margin-top:11px">${esc(ch.verdict)}</div>` +
+    `<div class="text-faint" style="font-size:11px;margin-top:9px">
+       Stored on the record, not looked up just now${str(ch.src.CH_LastUpdate)
+         ? ` — read from Companies House on ${esc(fmtDate(ch.src.CH_LastUpdate))}` : ''}.</div>
+     <div style="margin-top:8px"><button class="btn btn-outline btn-sm" onclick="mgRefreshCh()">
+       Refresh from Companies House</button></div>`;
 
   /* Decision */
   document.getElementById('md-decision').innerHTML =
@@ -5838,6 +5868,38 @@ async function mgAddRegAddress(recId, alsoSite) {
       });
     }
     toast(alsoSite ? 'Registered address saved and filed as a site' : 'Registered address saved to the record', 'success');
+    renderMergeDetail();
+  } catch (e) { toast('Stopped: ' + e.message, 'error'); }
+  showLoading(false);
+}
+
+/* Pulls the live profile and saves it to the record being kept. The panel
+   above shows what is stored, which on most records was read in May — fine for
+   a name, less so for a status. Writes only the CH_ columns. */
+async function mgRefreshCh() {
+  const g = mg.open;
+  if (!g) return;
+  const rec = mgPlan(g).primary;
+  showLoading(true);
+  try {
+    const prof = await wChProfile(g.ch);
+    if (!prof) throw new Error('Companies House returned nothing for ' + g.ch +
+      ' — the number may be wrong, or the member session may have expired.');
+    const body = {
+      CH_Name: prof.name, CH_Status: prof.status, CH_RegAddress: prof.regAddress,
+      CH_PrevNames: prof.prevNames, CH_LastUpdate: new Date().toISOString(),
+      field_23: new Date().toISOString(),
+      field_24: str(currentUser?.name || currentUser?.username) || 'DataVault',
+    };
+    await spPatch('Companies', rec.ID, body);
+    const merged = normaliseCompany({ ...rec, ...body });
+    const i = state.companies.findIndex(x => x.ID === rec.ID);
+    if (i >= 0) state.companies[i] = merged;
+    const j = g.recs.findIndex(x => x.ID === rec.ID);
+    if (j >= 0) g.recs[j] = merged;
+    toast(prof.prevNames
+      ? `Saved to "${str(rec.Title)}" — ${prof.prevNames.split(' | ').length} previous name(s)`
+      : `Saved to "${str(rec.Title)}" — Companies House lists no previous names`, 'success');
     renderMergeDetail();
   } catch (e) { toast('Stopped: ' + e.message, 'error'); }
   showLoading(false);
