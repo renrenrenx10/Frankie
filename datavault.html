@@ -2517,6 +2517,10 @@ async function saveCompany() {
     field_18: getVal('c-flagcomment'),
     field_19: getChk('c-f4n')  ? 'Y' : 'N',
     field_20: getChk('c-f4h2') ? 'Y' : 'N',
+    /* field_23 (LastUpdated) was never written, so the subtitle kept showing
+       whatever date the record was imported with while the name beside it
+       changed on every save. Stamped here, next to who did it. */
+    field_23: new Date().toISOString(),
     field_24: getVal('c-updatedby'),
     field_25: getVal('c-address'),
     field_26: getVal('c-regaddress'), field_27: getVal('c-regcity'),
@@ -3344,14 +3348,25 @@ function renderScrapeReview() {
      free text with nowhere to put them. These are matched against the vault's
      own lists, so an accepted one can be written as a junction row. */
   const key = companyTagKey(c);
+  let unseenTotal = 0;
   document.getElementById('sr-tags').innerHTML = TAG_GROUPS.map(g => {
     const found = (r[g.key] || []);
     const have = new Set((state[g.list] || []).map(x => str(x[{
       cap:'CapabilityName_Ref', com:'CommodityName_Ref',
       acred:'AccreditationName_Ref', mkt:'MarketName_Ref' }[g.type]])));
     const fresh = found.filter(n => !have.has(n));
+    /* The other direction, which nothing showed before: tags already on the
+       record that this read of the site does not mention. Not proof of
+       anything — a firm can make pumps and never say so, and the read covers
+       seven pages at most — but it is the only signal that a tag may be stale
+       or was filed against the wrong company, so it is worth putting in front
+       of whoever is looking. */
+    const foundSet = new Set(found);
+    const unseen = [...have].filter(n => n && !foundSet.has(n));
+    unseenTotal += unseen.length;
     return `<div style="margin-bottom:13px">
-      <div class="k" style="margin-bottom:5px">${g.label} · ${fresh.length} new of ${found.length} found</div>
+      <div class="k" style="margin-bottom:5px">${g.label} · ${fresh.length} new of ${found.length} found${
+        unseen.length ? ` · <span style="color:#a8650a">${unseen.length} on the record not seen</span>` : ''}</div>
       ${fresh.length
         ? `<div style="display:flex;flex-wrap:wrap;gap:6px">` + fresh.map(n =>
             `<label class="chip" style="cursor:pointer">
@@ -3359,9 +3374,19 @@ function renderScrapeReview() {
                  ${state.scrapeAccept['tag:' + g.type + ':' + n] ? 'checked' : ''}
                  onchange="toggleAccept('tag:${g.type}:${jsAttr(n)}',this.checked)">${esc(n)}</label>`).join('') + `</div>`
         : `<span class="text-faint" style="font-size:11.5px">${found.length ? 'all already on the record' : 'none found'}</span>`}
+      ${unseen.length ? `<div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)">
+          <div class="text-faint" style="font-size:11px;margin-bottom:4px">
+            On the record, not mentioned anywhere the scrape read:</div>
+          <div style="display:flex;flex-wrap:wrap;gap:5px">` +
+          unseen.map(n => `<span class="pill warn" style="font-weight:400">${esc(n)}</span>`).join('') +
+        `</div></div>` : ''}
     </div>`;
   }).join('') + (key ? '' :
     '<div class="note warn">This company has no CompanyID, so tags cannot be filed against it. Save the record first.</div>');
+
+  /* Put the count where it is seen without scrolling. */
+  const sub = document.getElementById('sr-sub');
+  if (sub && unseenTotal) sub.textContent += ` · ${unseenTotal} tag${unseenTotal === 1 ? '' : 's'} on the record not seen on the site`;
 
   /* Split the pattern hits into ones the Accreditations list already covers
      under another spelling, and ones genuinely not in it. The second group is
@@ -5734,6 +5759,8 @@ async function mgAddRegAddress(recId, alsoSite) {
     const body = {
       [MG_F.RegAddress]: o.address, [MG_F.RegCity]: o.city,
       [MG_F.RegCounty]: o.county, [MG_F.RegPostcode]: o.postcode,
+      field_23: new Date().toISOString(),
+      field_24: str(currentUser?.name || currentUser?.username) || 'DataVault',
     };
     await spPatch('Companies', rec.ID, body);
     const merged = normaliseCompany({ ...rec, RegAddress:o.address, RegCity:o.city,
@@ -5971,7 +5998,9 @@ async function mgApplyGroupName() {
   let n = 0;
   try {
     for (const r of g.recs) {
-      await spPatch('Companies', r.ID, { GroupName: value });
+      await spPatch('Companies', r.ID, { GroupName: value,
+        field_23: new Date().toISOString(),
+        field_24: str(currentUser?.name || currentUser?.username) || 'DataVault' });
       const merged = normaliseCompany({ ...r, GroupName: value });
       const i = state.companies.findIndex(x => x.ID === r.ID);
       if (i >= 0) state.companies[i] = merged;
@@ -6004,7 +6033,9 @@ async function mgFlagWrongCh() {
                `${str(mgChFacts(g).src.CH_Name) || 'another company'}. Flagged ${fmtDate(new Date().toISOString())}.`;
   showLoading(true);
   try {
-    await spPatch('Companies', rec.ID, { [MG_F.FlagComment]: note, [MG_F.Flag]: 'Y' });
+    await spPatch('Companies', rec.ID, { [MG_F.FlagComment]: note, [MG_F.Flag]: 'Y',
+      field_23: new Date().toISOString(),
+      field_24: str(currentUser?.name || currentUser?.username) || 'DataVault' });
     const merged = normaliseCompany({ ...rec, FlagComment: note, Flag: 'Y' });
     const idx = state.companies.findIndex(x => x.ID === rec.ID);
     if (idx >= 0) state.companies[idx] = merged;
@@ -6123,6 +6154,8 @@ async function mgApplyGroup(g) {
 
   /* 5 — the surviving record */
   if (Object.keys(plan.fields).length) {
+    plan.fields.field_23 = new Date().toISOString();
+    plan.fields.field_24 = str(currentUser?.name || currentUser?.username) || 'DataVault';
     await spPatch('Companies', primary.ID, plan.fields);
     const merged = normaliseCompany({ ...primary, ...plan.fields });
     const i = state.companies.findIndex(x => x.ID === primary.ID);
