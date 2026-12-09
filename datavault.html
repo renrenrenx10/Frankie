@@ -391,6 +391,7 @@ button.copill:hover { border-color:currentColor; }
       <button class="navitem" id="nav-dashboard" onclick="navigate('dashboard')">Dashboard</button>
       <button class="navitem" id="nav-search"    onclick="navigate('search')">Companies</button>
       <button class="navitem" id="nav-scrlList"  onclick="navigate('scrlList')">SCRLs</button>
+      <button class="navitem" id="nav-mergeList" onclick="navigate('mergeList')">Duplicates</button>
     </nav>
     <div class="who">
       <span id="user-name"></span>
@@ -1001,6 +1002,71 @@ button.copill:hover { border-color:currentColor; }
     </div>
   </section>
 
+  <!-- ══ MERGE — DUPLICATE GROUPS ═══════════════════════════════════════ -->
+  <section class="screen" id="screen-mergeList">
+    <div class="topbar">
+      <h1 style="margin-top:8px">Merge duplicates</h1>
+      <div class="sub" id="mg-sub">—</div>
+    </div>
+    <div class="pagebody">
+      <div class="note" style="margin-bottom:13px">
+        Grouped on Companies House number, the only signal that identifies a legal entity.
+        Records are archived, never deleted, and nothing is written until you apply.
+      </div>
+      <div id="mg-archive-warn"></div>
+      <div class="card" style="margin-bottom:13px">
+        <div style="display:flex;flex-wrap:wrap;gap:7px;align-items:center">
+          <button class="btn btn-outline btn-sm" id="mg-f-review" onclick="mgFilter('review')">Needs a decision</button>
+          <button class="btn btn-outline btn-sm" id="mg-f-clean"  onclick="mgFilter('clean')">No decision needed</button>
+          <button class="btn btn-outline btn-sm" id="mg-f-banked" onclick="mgFilter('banked')">Banked</button>
+          <button class="btn btn-outline btn-sm" id="mg-f-done"   onclick="mgFilter('done')">Merged</button>
+          <button class="btn btn-outline btn-sm" id="mg-f-all"    onclick="mgFilter('all')">All</button>
+          <span style="flex:999 1 20px"></span>
+          <button class="btn btn-outline btn-sm" onclick="mgBankAllClean()">Bank all with no decision</button>
+          <button class="btn btn-primary btn-sm" onclick="mgApplyBanked()">Apply banked</button>
+        </div>
+      </div>
+      <div class="card"><div id="mg-rows"></div></div>
+    </div>
+  </section>
+
+  <!-- ══ MERGE — ONE GROUP ══════════════════════════════════════════════ -->
+  <section class="screen" id="screen-mergeDetail">
+    <div class="topbar">
+      <a href="#" onclick="navigate('mergeList');return false" style="color:#8fb6d4;font-size:12.5px">&larr; Back to duplicates</a>
+      <h1 style="margin-top:8px" id="md-title">—</h1>
+      <div class="sub" id="md-sub">—</div>
+    </div>
+    <div class="pagebody">
+      <div class="note" style="margin-bottom:13px">
+        Pick the record to keep. The others merge into it and are archived whole, not deleted.
+        Tags move across; a tag already on the record you keep is not duplicated.
+      </div>
+      <div id="md-namewarn"></div>
+      <div class="card" style="margin-bottom:13px">
+        <h2 class="h2">Which record do you keep?</h2>
+        <div id="md-primary"></div>
+      </div>
+      <div class="card" style="margin-bottom:13px">
+        <h2 class="h2" id="md-conflicts-h">Fields that disagree</h2>
+        <div id="md-conflicts"></div>
+      </div>
+      <div class="card" style="margin-bottom:13px">
+        <h2 class="h2" id="md-gains-h">What comes across</h2>
+        <div id="md-gains"></div>
+      </div>
+      <div class="card" style="margin-bottom:13px">
+        <h2 class="h2" id="md-agree-h">Fields that already agree</h2>
+        <div id="md-agree" style="font-size:12px;color:#2b3b4e;line-height:1.6"></div>
+      </div>
+      <div style="display:flex;gap:7px;flex-wrap:wrap">
+        <button class="btn btn-primary" onclick="mgApplyOne()">Apply this merge</button>
+        <button class="btn btn-outline" onclick="mgBankOne()">Bank for later</button>
+        <button class="btn btn-outline" onclick="mgSkipOne()">Not a duplicate</button>
+      </div>
+    </div>
+  </section>
+
   </main>
 </div>
 
@@ -1285,7 +1351,7 @@ function switchTab(prefix, tabId, btn) {
   }
 }
 
-const SCREENS = ['dashboard','search','company','scrapeReview','scrlList','scrlDetail','scrlOverview','report'];
+const SCREENS = ['dashboard','search','company','scrapeReview','scrlList','scrlDetail','scrlOverview','report','mergeList','mergeDetail'];
 
 function navigate(screen, params = {}, pushHistory = true) {
   if (pushHistory && state.screen && state.screen !== screen) state.navHistory.push(state.screen);
@@ -1294,12 +1360,13 @@ function navigate(screen, params = {}, pushHistory = true) {
     const el = document.getElementById('screen-' + s);
     if (el) el.classList.toggle('active', s === screen);
   });
-  ['dashboard','search','scrlList'].forEach(s => {
+  ['dashboard','search','scrlList','mergeList'].forEach(s => {
     const el = document.getElementById('nav-' + s);
     if (el) el.classList.remove('active');
   });
   const navKey = ({ company:'search', scrapeReview:'search',
-                    scrlDetail:'scrlList', scrlOverview:'scrlList', report:'scrlList' })[screen] || screen;
+                    scrlDetail:'scrlList', scrlOverview:'scrlList', report:'scrlList',
+                    mergeDetail:'mergeList' })[screen] || screen;
   const navEl = document.getElementById('nav-' + navKey);
   if (navEl) navEl.classList.add('active');
   document.querySelector('main').scrollTop = 0;
@@ -1312,6 +1379,8 @@ function navigate(screen, params = {}, pushHistory = true) {
   if (screen === 'scrlDetail')    renderSCRLDetail(params.scrl || state.selectedSCRL);
   if (screen === 'scrlOverview')  renderScrlOverview();
   if (screen === 'report')        renderReport();
+  if (screen === 'mergeList')     renderMergeList();
+  if (screen === 'mergeDetail')   renderMergeDetail();
   renderAssessBand();
   if (screen === 'company')       renderAssessPanel();
 }
@@ -1499,9 +1568,10 @@ async function loadLookupData() {
       spGetAll('Commodities',   'ID,Title', '', 2000),
       spGetAll('Accreditations','ID,Title', '', 2000),
       spGetAll('Markets',       'ID,Title', '', 2000),
-      // field_11 added to the select so the text box can search commodity group,
-      // which is how a search for "pumps" is usually meant.
-      spGetAll('Companies', 'ID,Title,field_1,field_2,field_3,field_4,field_6,field_8,field_10,field_11,field_13,field_15,field_16,field_21,field_25,lat,lng,F4NStatus,F4NExpiryDate', '', 5000),
+      // field_11 (MainCommodityGroup) was removed from the Companies list on
+      // 9 Dec 2026. A $select naming a column that does not exist returns 400,
+      // so leaving it here stopped the whole app loading, not just the search.
+      spGetAll('Companies', 'ID,Title,field_1,field_2,field_3,field_4,field_6,field_8,field_10,field_13,field_15,field_16,field_21,field_25,lat,lng,F4NStatus,F4NExpiryDate', '', 5000),
       spGetAll('SCRLs',     'ID,Title,field_1,field_2,field_4,field_5,field_9,field_10,field_12,Version1,AssessmentDate', '', 2000),
     ]);
     const byTitle = (a,b) => (a.Title||'').localeCompare(b.Title||'');
@@ -1901,6 +1971,7 @@ function applySearchFilters() {
     }
     if (f.f4n   && f4nState(c) !== f.f4n) return false;
     if (hideByAssessing(c)) return false;
+    if (mgIsMerged(c)) return false;      // absorbed by a merge; the record itself is untouched
     return true;
   });
 
@@ -2424,7 +2495,12 @@ async function saveCompany() {
     field_4:  getVal('c-postcode'),  field_5:  getVal('c-other-addr'),
     field_6:  getVal('c-website'),   field_7:  getVal('c-email'),
     field_8:  getVal('c-regno'),     field_9:  getVal('c-regional'),
-    field_10: getVal('c-quickdesc'), field_11: getVal('c-maincommodity'),
+    field_10: getVal('c-quickdesc'),
+    /* field_11 (MainCommodityGroup) and field_40 (MarketNotes) were removed
+       from the list on 9 Dec 2026. Writing a column SharePoint does not have
+       fails the whole PATCH, so every save was failing. The two inputs
+       (#c-maincommodity, #c-marketnotes) are now orphaned and should come off
+       the record screen. */
     field_12: getVal('c-dataconf'),  field_13: getVal('c-rag'),
     field_14: getVal('c-turnover'),  field_15: getVal('c-employees'),
     field_16: getVal('c-size'),      field_17: getVal('c-flag'),
@@ -2438,7 +2514,6 @@ async function saveCompany() {
     field_30: getVal('c-notes'),
     field_31: getChk('c-nuclear') ? 'Y' : 'N',
     field_33: getVal('c-nucurl'),
-    field_40: getVal('c-marketnotes'),
   };
   const nucDate = getVal('c-nucdate');
   // v1 writes the real column name here, not field_32. Kept identical: the
@@ -4945,6 +5020,714 @@ function exportSheet(which) {
     toast(`${rows.length - 1} components exported`, 'success');
   }
 }
+/* ══════════════════════════════════════════════════════════════════════════
+   MERGE DUPLICATES
+   ──────────────────────────────────────────────────────────────────────────
+   Companies House number is the only signal that identifies a legal entity.
+   Website and name both look like duplicate signals and are not: Booth
+   Industries holds two CH numbers across three records (a group structure),
+   and Allied International UK holds 610872 and SC065519 (an English and a
+   Scottish company). Grouping on either would have merged those.
+
+   THE TWO KEY SPACES apply here harder than anywhere else in this file.
+   The tag lists key on the NuCCoL CompanyID (field_1). SCRL_Companies.field_2
+   and SCRL_Company_Components.CompanyID_Ref key on the SharePoint item ID.
+   A merge re-points BOTH, with different numbers, and 3,318 values are in use
+   as both. mgRepointTags() and mgRepointSCRL() are deliberately separate
+   functions so neither can be called with the wrong key.
+
+   Nothing is deleted. Every absorbed record is written whole to
+   Company_Archive before a single field changes, and the merge refuses to run
+   if that list is missing.
+   ══════════════════════════════════════════════════════════════════════════ */
+
+const MG_ARCHIVE_LIST = 'Company_Archive';
+
+/* friendly name -> the SharePoint internal name a PATCH has to use */
+/* Checked against the SharePoint export of 9 Dec 2026, after Roy removed the
+   columns the record screen never used. MainCommodityGroup (field_11) and
+   MarketNotes (field_40) are gone from the list, so writing to them would
+   throw on apply — they are not in this map and not in any rule below.
+   Customer1-3, Supplier1-3 and CH_PrevAddresses went too; none was ever
+   mapped here. Columns created since keep their own names rather than a
+   field_N, which is why the second half of this map reads differently. */
+const MG_F = {
+  City:'field_2', County:'field_3', Postcode:'field_4', OtherAddresses:'field_5',
+  Website:'field_6', Email:'field_7', RegionalIA:'field_9', QuickDescription:'field_10',
+  DataConfidenceLevel:'field_12', RAGStatus:'field_13',
+  Turnover:'field_14', Employees:'field_15', Size:'field_16', Flag:'field_17', FlagComment:'field_18',
+  F4NCandidate:'field_19', F4H2Candidate:'field_20', Address:'field_25',
+  RegAddress:'field_26', RegCity:'field_27', RegCounty:'field_28', RegPostcode:'field_29',
+  Notes:'field_30', NuclearReference:'field_31', NuclearRefDate:'field_32',
+  NuclearRefURL:'field_33',
+  lat:'lat', lng:'lng', GroupName:'GroupName',
+  F4NStatus:'F4NStatus', F4NGrantedDate:'F4NGrantedDate', F4NExpiryDate:'F4NExpiryDate',
+};
+
+/* How each field behaves on a merge. Set by Roy, 9 Dec 2026:
+   DataComplete now runs from a formula so it is never written here; RegionalIA,
+   Employees and Turnover need verifying either way so they are taken without
+   asking; OtherAddresses is unioned after a normalised match check. */
+const MG_ADDRESS = ['Address','City','County','Postcode'];          // decided as one block
+const MG_ADDR_RIDES = ['lat','lng'];   // coordinates are derived from the address, so they travel with it
+const MG_REGADDR = ['RegAddress','RegCity','RegCounty','RegPostcode']; // from Companies House, follows primary
+const MG_UNION   = ['Notes','OtherAddresses','FlagComment'];
+const MG_AUTO    = ['RegionalIA','Employees','Turnover','Size'];    // taken from primary, no decision
+const MG_JUDGE   = ['Website','Email','QuickDescription','DataConfidenceLevel',
+                    'RAGStatus','Flag','F4NCandidate','F4H2Candidate','GroupName',
+                    'F4NStatus','F4NGrantedDate','F4NExpiryDate',
+                    'NuclearReference','NuclearRefDate','NuclearRefURL'];
+/* CH_Status, CH_Name, CH_RegAddress, CH_PrevNames, CH_LastUpdate and CHStatusOn
+   are not merged. They are Companies House's answer about one legal entity, so
+   every record in a group should carry the same one, and the next crawl rewrites
+   them anyway. Hidden and HiddenReason are not merged either — hiding a record
+   is a decision about that record, not a fact to inherit. */
+
+const mg = { groups: [], filter: 'review', open: null, banked: {}, done: {}, skipped: {},
+             archiveOk: null, rows: {}, mergedItemIds: new Set(), archiveLoaded: false };
+
+function mgChNorm(v) {
+  const s = str(v).replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+  if (!s) return '';
+  return /^\d+$/.test(s) ? s.padStart(8, '0') : s;
+}
+
+/* How much is actually on a record. The default primary, because the lowest
+   CompanyID only means oldest, not best. */
+function mgRichness(c) {
+  let n = 0;
+  for (const f of Object.keys(MG_F)) if (str(c[f])) n++;
+  return n;
+}
+
+function mgAddrNorm(v) {
+  return str(v).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/* Do these two names look like the same firm?
+   Grouping on Companies House number assumes the number is right, and on this
+   data it often is not. 71 of 242 groups hold names that do not resemble each
+   other, and they are a mix of two very different things: genuine renames and
+   acquisitions (Boulting Group -> BGEN, Ancon Building Products -> Leviat,
+   Culham Centre for Fusion Energy -> CCFE), and records carrying the wrong CH
+   number entirely (B. D. K. Industrial Products shares a number with Beacon
+   Corporation — an adhesive tape maker and a legal firm).
+
+   No rule can tell those apart, so neither does this one. A group whose names
+   disagree is never treated as safe, never auto-banked, and carries a warning
+   on the screen. Merging two unrelated firms is far worse than leaving a
+   duplicate in place. */
+const MG_NAME_SUFFIX = /\b(ltd|limited|plc|llp|lp|inc|uk|holdings|group|co|company|services|engineering|international|gb|the|and|of)\b/g;
+
+function mgNameKey(n) {
+  return str(n).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ')
+               .replace(MG_NAME_SUFFIX, ' ').replace(/\s+/g, '');
+}
+function mgNameTokens(n) {
+  return new Set(str(n).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9 ]/g, ' ')
+                       .replace(MG_NAME_SUFFIX, ' ').split(/\s+/).filter(w => w.length > 2));
+}
+function mgNameSim(a, b) {
+  const A = mgNameKey(a), B = mgNameKey(b);
+  if (!A || !B) return 0;
+  if (A === B || A.startsWith(B) || B.startsWith(A)) return 1;
+  const T = mgNameTokens(a), U = mgNameTokens(b);
+  if (!T.size || !U.size) return 0;
+  let hit = 0;
+  for (const t of T) if (U.has(t)) hit++;
+  return hit / Math.min(T.size, U.size);
+}
+function mgWorstNameSim(recs) {
+  let worst = 1;
+  for (let i = 0; i < recs.length; i++)
+    for (let j = i + 1; j < recs.length; j++)
+      worst = Math.min(worst, mgNameSim(recs[i].Title, recs[j].Title));
+  return worst;
+}
+
+/* Every value for a field across the group, in record order, blanks dropped. */
+function mgValues(recs, f) {
+  return recs.map(r => str(r[f])).filter(Boolean);
+}
+
+function mgDisagrees(recs, f) {
+  const vals = mgValues(recs, f);
+  if (vals.length < 2) return false;
+  const first = vals[0].toLowerCase();
+  return vals.some(v => v.toLowerCase() !== first);
+}
+
+/* Build the groups from whatever is in session state. */
+function mgBuildGroups() {
+  const by = new Map();
+  for (const c of (state.companies || [])) {
+    const k = mgChNorm(c.RegisteredNumber ?? c.field_8);
+    if (!k) continue;
+    if (!by.has(k)) by.set(k, []);
+    by.get(k).push(c);
+  }
+  const out = [];
+  for (const [ch, recs] of by) {
+    if (recs.length < 2) continue;
+    if (mg.skipped[ch]) continue;
+    const sorted = recs.slice().sort((a, b) => mgRichness(b) - mgRichness(a));
+    const decisions = [];
+    if (MG_ADDRESS.some(f => mgDisagrees(sorted, f))) decisions.push('address block');
+    for (const f of MG_JUDGE) if (mgDisagrees(sorted, f)) decisions.push(f);
+    const nameSim = mgWorstNameSim(sorted);
+    const nameMismatch = nameSim < 0.34;
+    if (nameMismatch) decisions.unshift('names do not match');
+    out.push({ ch, recs: sorted, decisions, nameMismatch, nameSim,
+               primaryId: sorted[0].ID, picks: {} });
+  }
+  out.sort((a, b) => a.decisions.length - b.decisions.length ||
+                     str(a.recs[0].Title).localeCompare(str(b.recs[0].Title)));
+  return out;
+}
+
+function mgState(g) {
+  if (mg.done[g.ch])   return 'done';
+  if (mg.banked[g.ch]) return 'banked';
+  return g.decisions.length ? 'review' : 'clean';
+}
+
+function mgFilter(f) {
+  mg.filter = f;
+  renderMergeList();
+}
+
+async function mgCheckArchive() {
+  if (mg.archiveOk !== null) return mg.archiveOk;
+  try {
+    await spGetAll(MG_ARCHIVE_LIST, 'ID', '', 1);
+    mg.archiveOk = true;
+  } catch (e) {
+    mg.archiveOk = false;
+  }
+  return mg.archiveOk;
+}
+
+async function renderMergeList() {
+  const rowsEl = document.getElementById('mg-rows');
+  const subEl  = document.getElementById('mg-sub');
+  if (!rowsEl) return;
+
+  if (!(state.companies || []).length) {
+    rowsEl.innerHTML = '<div class="empty-state">No companies loaded yet.</div>';
+    return;
+  }
+  await mgLoadArchive();
+  mg.groups = mgBuildGroups();
+
+  const counts = { all: mg.groups.length, review: 0, clean: 0, banked: 0, done: 0 };
+  for (const g of mg.groups) counts[mgState(g)]++;
+  if (subEl) subEl.textContent =
+    `${counts.all} groups on a shared Companies House number · ${counts.review} need a decision · ` +
+    `${counts.clean} do not · ${counts.banked} banked · ${counts.done} merged`;
+
+  ['all','review','clean','banked','done'].forEach(k => {
+    const b = document.getElementById('mg-f-' + k);
+    if (b) b.style.background = (mg.filter === k) ? '#10243a' : '';
+    if (b) b.style.color      = (mg.filter === k) ? '#fff'    : '';
+  });
+
+  const warn = document.getElementById('mg-archive-warn');
+  const ok = await mgCheckArchive();
+  if (warn) warn.innerHTML = ok ? '' :
+    `<div class="note bad" style="margin-bottom:13px"><strong>No archive list.</strong>
+      Applying is blocked until a list called <strong>${esc(MG_ARCHIVE_LIST)}</strong> exists in SharePoint with
+      columns CompanyID_Ref, ItemID_Ref, MergedInto, ArchivedOn, ArchivedBy, RecordJSON and TagsJSON.
+      A merge without somewhere to put the records it absorbs is not something this screen will do.</div>`;
+
+  const shown = mg.groups.filter(g => mg.filter === 'all' || mgState(g) === mg.filter);
+  if (!shown.length) {
+    rowsEl.innerHTML = '<div class="empty-state">Nothing in this view.</div>';
+    return;
+  }
+  rowsEl.innerHTML = shown.map(g => {
+    const st = mgState(g);
+    const pill = { review:['warn','needs a decision'], clean:['ok','no decision needed'],
+                   banked:['', 'banked'], done:['ok','merged'] }[st];
+    const names = g.recs.map(r => esc(str(r.Title))).join('<span class="text-faint"> · </span>');
+    const why = g.decisions.length
+      ? g.decisions.slice(0, 4).map(d => esc(d)).join(', ') + (g.decisions.length > 4 ? '…' : '')
+      : 'fields agree or only one record has a value';
+    return `<div style="padding:11px 0;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start">
+        <div style="flex:999 1 auto;min-width:0">
+          <div style="font-size:13px;font-weight:600;color:#10243a">${names}</div>
+          <div class="text-faint" style="font-size:11.5px;margin-top:3px">
+            CH ${esc(g.ch)} · ${g.recs.length} records · ${esc(why)}</div>
+        </div>
+        ${g.nameMismatch ? '<span class="pill warn" style="flex:0 0 auto">names differ</span>' : ''}
+        <span class="pill ${pill[0]}" style="flex:0 0 auto">${pill[1]}</span>
+        <button class="btn btn-outline btn-sm" style="flex:0 0 auto"
+                onclick="mgOpen('${esc(g.ch)}')">${st === 'done' ? 'View' : 'Review'}</button>
+      </div>`;
+  }).join('');
+}
+
+/* ── The plan ─────────────────────────────────────────────────────────────
+   One function works out what a merge would write, and both the screen and
+   the apply path read it. What you see is what gets written, because there is
+   no second code path that could drift from the first. */
+function mgPlan(g) {
+  const primary  = g.recs.find(r => r.ID === g.primaryId) || g.recs[0];
+  const absorbed = g.recs.filter(r => r.ID !== primary.ID);
+  const fields = {}, conflicts = [], gains = [], agree = [], unions = [];
+
+  const pickFor = (key, cands) => {
+    const want = g.picks[key];
+    return cands.find(r => r.ID === want) || cands[0];
+  };
+
+  /* Address as one block. Merging City, County and Postcode independently
+     builds an address that never existed — a postcode from one site and a
+     town from another. */
+  const addrOf = r => MG_ADDRESS.map(f => str(r[f])).filter(Boolean).join(', ');
+  const withAddr = g.recs.filter(r => MG_ADDRESS.some(f => str(r[f])));
+  if (withAddr.length) {
+    const disagree = MG_ADDRESS.some(f => mgDisagrees(g.recs, f));
+    const cands = withAddr.slice().sort((a, b) => (a.ID === primary.ID ? -1 : b.ID === primary.ID ? 1 : 0));
+    const chosen = disagree ? pickFor('address', cands) : cands[0];
+    for (const f of MG_ADDRESS) if (str(chosen[f]) !== str(primary[f])) fields[MG_F[f]] = str(chosen[f]);
+    if (chosen.ID !== primary.ID)
+      for (const f of MG_ADDR_RIDES) if (str(chosen[f])) fields[MG_F[f]] = str(chosen[f]);
+    if (disagree) conflicts.push({ key:'address', label:'Address', chosenId:chosen.ID,
+      options: cands.map(r => ({ id:r.ID, title:str(r.Title), value:addrOf(r) })) });
+    else if (chosen.ID !== primary.ID) gains.push({ label:'Address', value:addrOf(chosen), from:str(chosen.Title) });
+  }
+
+  /* Registered address comes from Companies House and agreed on every group
+     in the export, so it follows the primary and is only filled if blank. */
+  if (!MG_REGADDR.some(f => str(primary[f]))) {
+    const src = g.recs.find(r => MG_REGADDR.some(f => str(r[f])));
+    if (src && src.ID !== primary.ID) {
+      for (const f of MG_REGADDR) if (str(src[f])) fields[MG_F[f]] = str(src[f]);
+      gains.push({ label:'Registered address', value:MG_REGADDR.map(f => str(src[f])).filter(Boolean).join(', '),
+                   from:str(src.Title) });
+    }
+  }
+
+  /* Union fields: never pick, never lose. Notes is where a visit gets written
+     up, so a merge that chose between two Notes would throw away the thing
+     this database is actually for. */
+  for (const f of MG_UNION) {
+    const seen = new Set(), parts = [];
+    for (const r of [primary, ...absorbed]) {
+      const v = str(r[f]);
+      if (!v) continue;
+      const k = (f === 'OtherAddresses') ? mgAddrNorm(v) : v.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      parts.push(r.ID === primary.ID ? v : `${v}  [merged from ${str(r.Title)}]`);
+    }
+    const joined = parts.join(f === 'OtherAddresses' ? '; ' : '\n\n');
+    if (joined && joined !== str(primary[f])) {
+      fields[MG_F[f]] = joined;
+      unions.push({ label:f, count:parts.length });
+    }
+  }
+
+  /* Taken without asking: Roy, 9 Dec — these need verifying either way. */
+  for (const f of MG_AUTO) {
+    if (str(primary[f])) continue;
+    const src = g.recs.find(r => str(r[f]));
+    if (src) { fields[MG_F[f]] = str(src[f]); gains.push({ label:f, value:str(src[f]), from:str(src.Title) }); }
+  }
+
+  for (const f of MG_JUDGE) {
+    const have = g.recs.filter(r => str(r[f]));
+    if (!have.length) continue;
+    if (mgDisagrees(g.recs, f)) {
+      const cands = have.slice().sort((a, b) => (a.ID === primary.ID ? -1 : b.ID === primary.ID ? 1 : 0));
+      const chosen = pickFor(f, cands);
+      if (str(chosen[f]) !== str(primary[f])) fields[MG_F[f]] = str(chosen[f]);
+      conflicts.push({ key:f, label:f, chosenId:chosen.ID,
+        options: cands.map(r => ({ id:r.ID, title:str(r.Title), value:str(r[f]) })) });
+    } else if (!str(primary[f])) {
+      const src = have[0];
+      fields[MG_F[f]] = str(src[f]);
+      gains.push({ label:f, value:str(src[f]), from:str(src.Title) });
+    } else {
+      agree.push(f);
+    }
+  }
+  return { primary, absorbed, fields, conflicts, gains, agree, unions };
+}
+
+async function mgOpen(ch) {
+  const g = mg.groups.find(x => x.ch === ch);
+  if (!g) { toast('That group is no longer in the list', 'warning'); return; }
+  mg.open = g;
+  navigate('mergeDetail');
+  showLoading(true);
+  try { await mgLoadGroupRows(g); renderMergeDetail(); }
+  catch (e) { toast('Could not read this group\'s tags: ' + e.message, 'error'); }
+  showLoading(false);
+}
+
+function mgSetPrimary(id) {
+  if (!mg.open) return;
+  mg.open.primaryId = Number(id);
+  mg.open.picks = {};                 // the picks were relative to the old primary
+  renderMergeDetail();
+}
+
+function mgPick(key, id) {
+  if (!mg.open) return;
+  mg.open.picks[key] = Number(id);
+  renderMergeDetail();
+}
+
+/* state.companyCapabilities and friends hold the SELECTED company's rows only
+   — they are fetched with a server-side filter on one CompanyID. Reading them
+   here would have shown whichever company was last opened against every record
+   in the group. The group's own rows are fetched once and cached per CH. */
+const MG_TAG_LISTS = [
+  ['cap',   'Company_Capabilities',   'CapabilityName_Ref',    'CapabilityID_Ref'],
+  ['com',   'Company_Commodities',    'CommodityName_Ref',     'CommodityID_Ref'],
+  ['acred', 'Company_Accreditations', 'AccreditationName_Ref', 'AccreditationID_Ref'],
+  ['mkt',   'Company_Markets',        'MarketName_Ref',        'MarketID_Ref'],
+];
+
+async function mgLoadGroupRows(g) {
+  if (mg.rows[g.ch]) return mg.rows[g.ch];
+  const tagKeys = [...new Set(g.recs.map(r => companyTagKey(r)).filter(Boolean))];
+  const itemIds = [...new Set(g.recs.map(r => r.ID).filter(Boolean))];
+  const orOn = (f, vals) => vals.map(v => `${f} eq ${v}`).join(' or ');
+  const out = { tags: {}, scrlCompanies: [], scrlLinks: [] };
+
+  for (const [k, list, nameF, idF] of MG_TAG_LISTS) {
+    out.tags[k] = tagKeys.length
+      ? await spGetAll(list, `ID,CompanyID_Ref,CompanyName_Ref,Title,${nameF},${idF}`, orOn('CompanyID_Ref', tagKeys))
+      : [];
+  }
+  /* These two key on the SharePoint ITEM id, not the CompanyID. Different
+     numbers — see THE TWO KEY SPACES. */
+  if (itemIds.length) {
+    out.scrlCompanies = await spGetAll('SCRL_Companies', 'ID,field_1,field_2,field_4', orOn('field_2', itemIds));
+    out.scrlLinks     = await spGetAll('SCRL_Company_Components', 'ID,SCRL_ID_Ref,ComponentID_Ref,CompanyID_Ref',
+                                        orOn('CompanyID_Ref', itemIds));
+  }
+  mg.rows[g.ch] = out;
+  return out;
+}
+
+function mgTagCounts(c) {
+  const g = mg.open;
+  const cached = g && mg.rows[g.ch];
+  const key = companyTagKey(c);
+  if (!cached || !key) return null;
+  const n = k => cached.tags[k].filter(x => str(x.CompanyID_Ref) === key).length;
+  const scrl = cached.scrlCompanies.filter(x => str(x.field_2) === str(c.ID)).length;
+  return { cap:n('cap'), com:n('com'), acred:n('acred'), mkt:n('mkt'), scrl };
+}
+
+function renderMergeDetail() {
+  const g = mg.open;
+  if (!g) { navigate('mergeList'); return; }
+  const plan = mgPlan(g);
+
+  document.getElementById('md-title').textContent = str(plan.primary.Title) || '—';
+  document.getElementById('md-sub').textContent =
+    `CH ${g.ch} · ${g.recs.length} records · ${plan.conflicts.length} to decide · ` +
+    `${plan.gains.length} field${plan.gains.length === 1 ? '' : 's'} come across`;
+
+  const warn = document.getElementById('md-namewarn');
+  if (warn) warn.innerHTML = g.nameMismatch
+    ? `<div class="note bad" style="margin-bottom:13px"><strong>These names do not look like the same company.</strong>
+        They share Companies House number ${esc(g.ch)}, but that number is typed by hand and is sometimes wrong.
+        It can also be right — a firm that was renamed or acquired keeps its number.
+        Check Companies House before merging; if they are different firms, use <em>Not a duplicate</em>.</div>`
+    : '';
+
+  /* Which record do you keep */
+  document.getElementById('md-primary').innerHTML =
+    `<div style="display:flex;flex-wrap:wrap;gap:9px">` +
+    g.recs.map(r => {
+      const on = r.ID === plan.primary.ID;
+      const t = mgTagCounts(r);
+      const tags = t ? `${t.cap} cap · ${t.acred} acred · ${t.mkt} mkt · ${t.com} com · ${t.scrl} SCRL`
+                     : (companyTagKey(r) ? 'counting…' : 'no CompanyID — tags cannot be moved');
+      return `<button onclick="mgSetPrimary(${r.ID})" style="flex:1 1 236px;text-align:left;cursor:pointer;
+            border:${on ? '2px solid #10243a' : '1px solid var(--line)'};border-radius:8px;padding:10px 12px;
+            background:${on ? '#f7fcff' : '#fff'}">
+          <div style="font-size:12.5px;font-weight:600;color:#10243a">${esc(str(r.Title))}</div>
+          <div class="text-faint" style="font-size:11px;margin-top:3px">
+            CompanyID ${esc(str(r.field_1)) || '—'} · item ${r.ID} · ${mgRichness(r)} fields filled</div>
+          <div class="text-faint" style="font-size:11px;margin-top:2px">${esc(tags)}</div>
+          <div style="font-size:11px;margin-top:5px;color:${on ? '#10243a' : '#7b8ea1'}">
+            ${on ? '<strong>Keeping this one</strong>' : 'Keep this one instead'}</div>
+        </button>`;
+    }).join('') + `</div>`;
+
+  /* Conflicts */
+  const ch = document.getElementById('md-conflicts');
+  document.getElementById('md-conflicts-h').textContent =
+    plan.conflicts.length ? `Fields that disagree (${plan.conflicts.length})` : 'Fields that disagree';
+  ch.innerHTML = plan.conflicts.length ? plan.conflicts.map(c =>
+    `<div style="padding:9px 0;border-bottom:1px solid var(--line)">
+      <div style="font-size:12px;font-weight:600;color:#10243a;margin-bottom:5px">${esc(c.label)}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:7px">` +
+      c.options.map(o => {
+        const on = o.id === c.chosenId;
+        return `<button onclick="mgPick('${esc(c.key)}',${o.id})" style="flex:1 1 236px;text-align:left;cursor:pointer;
+            border:${on ? '2px solid #10243a' : '1px solid var(--line)'};border-radius:8px;padding:8px 10px;
+            background:${on ? '#f7fcff' : '#fff'}">
+            <div style="font-size:12px;color:#2b3b4e;word-break:break-word">${esc(o.value) || '<span class="text-faint">(blank)</span>'}</div>
+            <div class="text-faint" style="font-size:10.5px;margin-top:3px">${esc(o.title)}</div>
+          </button>`;
+      }).join('') + `</div></div>`).join('')
+    : '<div class="text-faint" style="font-size:12px">Nothing to decide — every populated field either agrees or exists on only one record.</div>';
+
+  /* Gains and unions */
+  const gh = document.getElementById('md-gains');
+  document.getElementById('md-gains-h').textContent =
+    `What comes across (${plan.gains.length + plan.unions.length})`;
+  const gainRows = plan.gains.map(x =>
+    `<div style="padding:7px 0;border-bottom:1px solid var(--line);font-size:12px;color:#2b3b4e">
+      <strong style="color:#10243a">${esc(x.label)}</strong> &rarr; ${esc(String(x.value).slice(0, 160))}
+      <span class="text-faint">from ${esc(x.from)}</span></div>`).join('');
+  const unionRows = plan.unions.map(x =>
+    `<div style="padding:7px 0;border-bottom:1px solid var(--line);font-size:12px;color:#2b3b4e">
+      <strong style="color:#10243a">${esc(x.label)}</strong>
+      <span class="text-faint">${x.count} entries combined, none dropped</span></div>`).join('');
+  gh.innerHTML = (gainRows + unionRows) ||
+    '<div class="text-faint" style="font-size:12px">Nothing new comes across — the record you are keeping already holds it all.</div>';
+
+  /* Agreeing fields, collapsed */
+  document.getElementById('md-agree-h').textContent = `Fields that already agree (${plan.agree.length})`;
+  document.getElementById('md-agree').innerHTML = plan.agree.length
+    ? esc(plan.agree.join(' · '))
+    : '<span class="text-faint">None.</span>';
+}
+
+/* ── Applying ─────────────────────────────────────────────────────────────
+   Order matters. The archive row is written and confirmed before a single
+   field changes, so a failure half way through leaves the absorbed record
+   recoverable rather than half dismantled.
+
+   The absorbed Companies rows are never modified and never deleted. They stop
+   appearing in search because an archive row exists for them, which means
+   undoing a merge is deleting one archive row — not restoring from a backup. */
+
+function mgArchiveRow(g, rec, primary, rows) {
+  const key = companyTagKey(rec);
+  const tags = {};
+  for (const [k] of MG_TAG_LISTS) tags[k] = rows.tags[k].filter(x => str(x.CompanyID_Ref) === key);
+  tags.scrlCompanies = rows.scrlCompanies.filter(x => str(x.field_2) === str(rec.ID));
+  tags.scrlLinks     = rows.scrlLinks.filter(x => str(x.CompanyID_Ref) === str(rec.ID));
+  return {
+    Title: `${str(rec.Title)} → ${str(primary.Title)}`,
+    CompanyID_Ref: Number(companyTagKey(rec)) || 0,
+    ItemID_Ref: Number(rec.ID) || 0,
+    MergedInto: Number(companyTagKey(primary)) || 0,
+    ArchivedOn: new Date().toISOString(),
+    ArchivedBy: str(currentUser?.name || currentUser?.username) || 'DataVault',
+    RecordJSON: JSON.stringify(rec),
+    TagsJSON: JSON.stringify(tags),
+  };
+}
+
+async function mgApplyGroup(g) {
+  const warnings = [];
+  const plan = mgPlan(g);
+  const primary = plan.primary;
+  const survivorKey = companyTagKey(primary);
+
+  if (!survivorKey) throw new Error(
+    'The record you are keeping has no CompanyID, so tags cannot be moved onto it. Pick a different record to keep.');
+  if (!(await mgCheckArchive())) throw new Error(
+    `There is no ${MG_ARCHIVE_LIST} list, so there is nowhere to put the records this merge absorbs.`);
+
+  const rows = await mgLoadGroupRows(g);
+
+  /* 1 — archive every absorbed record whole, before anything changes */
+  for (const rec of plan.absorbed) {
+    await spPost(MG_ARCHIVE_LIST, mgArchiveRow(g, rec, primary, rows));
+  }
+
+  /* 2 — tags, keyed on the NuCCoL CompanyID */
+  for (const [k, list, nameF] of MG_TAG_LISTS) {
+    const held = new Set(rows.tags[k]
+      .filter(x => str(x.CompanyID_Ref) === survivorKey)
+      .map(x => str(x[nameF]).toLowerCase()));
+    for (const rec of plan.absorbed) {
+      const key = companyTagKey(rec);
+      if (!key) continue;
+      for (const row of rows.tags[k].filter(x => str(x.CompanyID_Ref) === key)) {
+        const val = str(row[nameF]);
+        if (held.has(val.toLowerCase())) {
+          await spDelete(list, row.ID);          // the same tag twice; the archive holds it
+        } else {
+          await spPatch(list, row.ID, {
+            CompanyID_Ref: Number(survivorKey),
+            CompanyName_Ref: str(primary.Title),
+            Title: `${survivorKey}-${val}`,
+          });
+          held.add(val.toLowerCase());
+        }
+      }
+    }
+  }
+
+  /* 3 — SCRL rows, keyed on the SharePoint ITEM id. A different number from
+     the one above, and nothing here is ever deleted: a SCRL row carries a RAG
+     rating somebody was paid to make. Two rows for one company in one SCRL is
+     reported, not resolved. */
+  const seenInScrl = new Set(rows.scrlCompanies
+    .filter(x => str(x.field_2) === str(primary.ID)).map(x => str(x.field_1)));
+  for (const rec of plan.absorbed) {
+    for (const row of rows.scrlCompanies.filter(x => str(x.field_2) === str(rec.ID))) {
+      if (seenInScrl.has(str(row.field_1)))
+        warnings.push(`SCRL ${str(row.field_1)} now lists this company twice — both assessments kept, worth a look.`);
+      seenInScrl.add(str(row.field_1));
+      await spPatch('SCRL_Companies', row.ID, { field_2: Number(primary.ID), field_4: str(primary.Title) });
+    }
+    for (const row of rows.scrlLinks.filter(x => str(x.CompanyID_Ref) === str(rec.ID))) {
+      await spPatch('SCRL_Company_Components', row.ID, { CompanyID_Ref: Number(primary.ID) });
+    }
+  }
+
+  /* 4 — the surviving record */
+  if (Object.keys(plan.fields).length) {
+    await spPatch('Companies', primary.ID, plan.fields);
+    const merged = normaliseCompany({ ...primary, ...plan.fields });
+    const i = state.companies.findIndex(x => x.ID === primary.ID);
+    if (i >= 0) state.companies[i] = merged;
+    if (state.selectedCompany?.ID === primary.ID) state.selectedCompany = merged;
+  }
+
+  for (const rec of plan.absorbed) mg.mergedItemIds.add(String(rec.ID));
+  mg.done[g.ch] = true;
+  delete mg.banked[g.ch];
+  delete mg.rows[g.ch];
+  return { warnings, absorbed: plan.absorbed.length, fields: Object.keys(plan.fields).length };
+}
+
+async function mgApplyOne() {
+  const g = mg.open;
+  if (!g) return;
+  if (mg.done[g.ch]) { toast('Already merged', 'warning'); return; }
+  const plan = mgPlan(g);
+  if (!confirm(
+      `Merge ${plan.absorbed.length} record${plan.absorbed.length === 1 ? '' : 's'} into "${str(plan.primary.Title)}"?\n\n` +
+      `${Object.keys(plan.fields).length} field(s) will be written to the record you are keeping.\n` +
+      `Absorbed records are archived, not deleted.`)) return;
+  showLoading(true);
+  try {
+    const res = await mgApplyGroup(g);
+    toast(`Merged ${res.absorbed} record${res.absorbed === 1 ? '' : 's'}, ${res.fields} field(s) written`, 'success');
+    res.warnings.forEach(w => toast(w, 'warning'));
+    navigate('mergeList');
+  } catch (e) {
+    toast('Stopped: ' + e.message, 'error');
+  }
+  showLoading(false);
+}
+
+function mgBankOne() {
+  const g = mg.open;
+  if (!g) return;
+  mg.banked[g.ch] = { primaryId: g.primaryId, picks: { ...g.picks } };
+  toast('Banked — apply it with the others when you are ready', 'success');
+  navigate('mergeList');
+}
+
+function mgSkipOne() {
+  const g = mg.open;
+  if (!g) return;
+  mg.skipped[g.ch] = true;
+  delete mg.banked[g.ch];
+  toast('Left alone — these stay as separate companies', 'success');
+  navigate('mergeList');
+}
+
+/* ── Bulk ─────────────────────────────────────────────────────────────────
+   Review one at a time, bank the decisions, apply them together. Groups with
+   nothing to decide can be banked in one press without opening any of them.
+   Nothing applies without an explicit press, and the run stops on demand
+   between groups — never mid-group, because a half-applied group is the one
+   state worth avoiding. */
+
+async function mgLoadArchive() {
+  if (mg.archiveLoaded) return;
+  try {
+    const rows = await spGetAll(MG_ARCHIVE_LIST, 'ID,ItemID_Ref', '', 5000);
+    rows.forEach(r => mg.mergedItemIds.add(String(r.ItemID_Ref)));
+    mg.archiveLoaded = true;
+    mg.archiveOk = true;
+  } catch (e) {
+    mg.archiveOk = false;           // the list is missing; renderMergeList says so
+  }
+}
+
+/* An absorbed record is left exactly as it was in Companies — not edited, not
+   deleted. It drops out of search because an archive row exists for it, so
+   undoing a merge means deleting one archive row. */
+function mgIsMerged(c) {
+  return mg.mergedItemIds.size > 0 && mg.mergedItemIds.has(String(c.ID));
+}
+
+function mgBankAllClean() {
+  const clean = mg.groups.filter(g => mgState(g) === 'clean');
+  if (!clean.length) { toast('Nothing with no decision left to bank', 'warning'); return; }
+  clean.forEach(g => { mg.banked[g.ch] = { primaryId: g.primaryId, picks: {} }; });
+  toast(`${clean.length} banked — press Apply banked when you are ready`, 'success');
+  mg.filter = 'banked';
+  renderMergeList();
+}
+
+function mgStop() { mg.stopRequested = true; toast('Stopping after this group', 'warning'); }
+
+async function mgApplyBanked() {
+  const queue = mg.groups.filter(g => mg.banked[g.ch] && !mg.done[g.ch]);
+  if (!queue.length) { toast('Nothing banked', 'warning'); return; }
+  if (!(await mgCheckArchive())) {
+    toast(`No ${MG_ARCHIVE_LIST} list — nothing applied`, 'error'); return;
+  }
+  const absorbing = queue.reduce((n, g) => n + g.recs.length - 1, 0);
+  if (!confirm(
+      `Apply ${queue.length} banked merge${queue.length === 1 ? '' : 's'}?\n\n` +
+      `${absorbing} record${absorbing === 1 ? '' : 's'} will be absorbed and archived.\n` +
+      `This runs one group at a time and can be stopped between groups.`)) return;
+
+  mg.stopRequested = false;
+  const sub = document.getElementById('mg-sub');
+  const rowsEl = document.getElementById('mg-rows');
+  if (rowsEl) rowsEl.innerHTML =
+    `<div style="padding:12px 0"><button class="btn btn-outline btn-sm" onclick="mgStop()">Stop after this group</button></div>
+     <div id="mg-log" style="font-size:12px;color:#2b3b4e;line-height:1.7"></div>`;
+  const log = m => {
+    const el = document.getElementById('mg-log');
+    if (el) el.innerHTML = m + '<br>' + el.innerHTML;
+  };
+
+  let ok = 0, failed = 0, warned = 0;
+  for (let i = 0; i < queue.length; i++) {
+    if (mg.stopRequested) { log('<strong>Stopped.</strong>'); break; }
+    const g = queue[i];
+    const banked = mg.banked[g.ch];
+    g.primaryId = banked.primaryId;
+    g.picks = { ...banked.picks };
+    const name = esc(str(g.recs[0].Title));
+    if (sub) sub.textContent = `Merging ${i + 1} of ${queue.length}…`;
+    try {
+      const res = await mgApplyGroup(g);
+      ok++;
+      warned += res.warnings.length;
+      log(`<span class="pill ok">done</span> ${name} — ${res.absorbed} absorbed, ${res.fields} field(s) written` +
+          res.warnings.map(w => `<br><span class="text-faint" style="margin-left:14px">${esc(w)}</span>`).join(''));
+    } catch (e) {
+      failed++;
+      log(`<span class="pill warn">stopped</span> ${name} — ${esc(e.message)}`);
+    }
+  }
+  toast(`${ok} merged${failed ? `, ${failed} could not be applied` : ''}${warned ? `, ${warned} to look at` : ''}`,
+        failed ? 'warning' : 'success');
+  setTimeout(() => renderMergeList(), 2500);
+}
+
 </script>
 </body>
 </html>
