@@ -1052,6 +1052,18 @@ button.copill:hover { border-color:currentColor; }
         </div>
         <div id="dt-out" style="margin-top:11px"></div>
       </div>
+      <div class="card" style="margin-bottom:13px">
+        <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+          <div style="flex:999 1 300px;min-width:0">
+            <h2 class="h2" style="margin:0">Tags left behind by earlier merges</h2>
+            <p class="text-faint" style="margin:4px 0 0;font-size:11.5px;line-height:1.5">
+              Merges before 10 Dec did not move Company_Services, because DataVault had no services section
+              and the list was invisible here. Those rows still point at records the merge hid.</p>
+          </div>
+          <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="svScan()">Check</button>
+        </div>
+        <div id="sv-out" style="margin-top:11px"></div>
+      </div>
       <div class="card"><div id="mg-rows"></div></div>
     </div>
   </section>
@@ -5547,11 +5559,20 @@ function mgPick(key, id) {
    — they are fetched with a server-side filter on one CompanyID. Reading them
    here would have shown whichever company was last opened against every record
    in the group. The group's own rows are fetched once and cached per CH. */
+/* Company_Services was missing from this list until 10 Dec. DataVault has no
+   services section on the record screen, so the list was invisible here and a
+   merge left its 6,908 rows pointing at records it had just hidden — the tags
+   survived, attached to a company nobody can reach. scc.html does read and
+   write them, which is how they got there.
+
+   The symptom was in the duplicate-tag scan: after 23 merges every other
+   junction list had shrunk and Company_Services was unchanged to the row. */
 const MG_TAG_LISTS = [
   ['cap',   'Company_Capabilities',   'CapabilityName_Ref',    'CapabilityID_Ref'],
   ['com',   'Company_Commodities',    'CommodityName_Ref',     'CommodityID_Ref'],
   ['acred', 'Company_Accreditations', 'AccreditationName_Ref', 'AccreditationID_Ref'],
   ['mkt',   'Company_Markets',        'MarketName_Ref',        'MarketID_Ref'],
+  ['svc',   'Company_Services',       'ServiceName_Ref',       'ServiceID_Ref'],
 ];
 
 async function mgLoadGroupRows(g) {
@@ -5639,7 +5660,7 @@ function mgTagCounts(c) {
   if (!cached || !key) return null;
   const n = k => cached.tags[k].filter(x => str(x.CompanyID_Ref) === key).length;
   const scrl = cached.scrlCompanies.filter(x => str(x.field_2) === str(c.ID)).length;
-  return { cap:n('cap'), com:n('com'), acred:n('acred'), mkt:n('mkt'), scrl };
+  return { cap:n('cap'), com:n('com'), acred:n('acred'), mkt:n('mkt'), svc:n('svc'), scrl };
 }
 
 /* ── Companies House evidence ─────────────────────────────────────────────
@@ -5956,7 +5977,7 @@ function mdRenderPrimary(g, plan) {
     g.recs.map(r => {
       const on = r.ID === plan.primary.ID;
       const t = mgTagCounts(r);
-      const tags = t ? `${t.cap} cap · ${t.acred} acred · ${t.mkt} mkt · ${t.com} com · ${t.scrl} SCRL`
+      const tags = t ? `${t.cap} cap · ${t.acred} acred · ${t.mkt} mkt · ${t.com} com · ${t.svc} svc · ${t.scrl} SCRL`
                      : (companyTagKey(r) ? 'counting…' : 'no CompanyID — tags cannot be moved');
       return `<button onclick="mgSetPrimary(${r.ID})" style="flex:1 1 236px;text-align:left;cursor:pointer;
             border:${on ? '2px solid #10243a' : '1px solid var(--line)'};border-radius:8px;padding:10px 12px;
@@ -6720,6 +6741,85 @@ async function dtApply() {
         failed ? 'warning' : 'success');
   dt.running = false;
   dt.plan = null;
+}
+
+/* ── Services left behind ─────────────────────────────────────────────────
+   One-off repair for merges applied before Company_Services joined
+   MG_TAG_LISTS. Reads the archive for what was absorbed into what, then
+   re-points any service rows still sitting on an absorbed CompanyID. Same
+   rule as a merge: a service the surviving record already holds is dropped
+   rather than duplicated. */
+const sv = { plan: null, running: false };
+
+function svOut(h) { const el = document.getElementById('sv-out'); if (el) el.innerHTML = h; }
+
+async function svScan() {
+  if (sv.running) return;
+  sv.running = true;
+  svOut('<span class="text-faint" style="font-size:12px">Reading the archive…</span>');
+  try {
+    const arch = await spGetAll(MG_ARCHIVE_LIST, 'ID,CompanyID_Ref,ItemID_Ref,MergedInto,Title', '', 5000);
+    /* ItemID_Ref 0 marks a dedupe summary row, not a merged company. */
+    const merges = arch.filter(r => Number(r.ItemID_Ref) > 0 && Number(r.CompanyID_Ref) > 0
+                                 && Number(r.MergedInto) > 0 && Number(r.CompanyID_Ref) !== Number(r.MergedInto));
+    if (!merges.length) { svOut('<div class="note ok">No merges on record, so nothing to repair.</div>'); sv.running = false; return; }
+
+    const moves = [];
+    for (let i = 0; i < merges.length; i++) {
+      svOut(`<span class="text-faint" style="font-size:12px">Checking ${i + 1} of ${merges.length}…</span>`);
+      const m = merges[i];
+      const rows = await spGetAll('Company_Services', 'ID,CompanyID_Ref,ServiceName_Ref',
+                                  `CompanyID_Ref eq ${Number(m.CompanyID_Ref)}`, 5000);
+      if (!rows.length) continue;
+      const held = new Set((await spGetAll('Company_Services', 'ID,ServiceName_Ref',
+                              `CompanyID_Ref eq ${Number(m.MergedInto)}`, 5000))
+                            .map(x => str(x.ServiceName_Ref).toLowerCase()));
+      moves.push({ title: str(m.Title), from: Number(m.CompanyID_Ref), to: Number(m.MergedInto), rows, held });
+    }
+    sv.plan = moves;
+    const n = moves.reduce((a, m) => a + m.rows.length, 0);
+    if (!n) {
+      svOut('<div class="note ok">Nothing left behind. Every merged record had its services on the surviving record already.</div>');
+      sv.running = false; return;
+    }
+    svOut(`<div style="font-size:12px;color:#2b3b4e;line-height:1.7">` +
+      moves.map(m => `${esc(m.title)} <span class="text-faint">— ${m.rows.length} service row${m.rows.length === 1 ? '' : 's'} on CompanyID ${m.from}</span>`).join('<br>') +
+      `</div><div class="note warn" style="margin-top:11px"><strong>${n} service row${n === 1 ? '' : 's'} to move.</strong>
+         They will be re-pointed to the record that absorbed them; any the survivor already holds is dropped rather than duplicated.</div>
+       <div style="margin-top:9px"><button class="btn btn-primary btn-sm" onclick="svApply()">Move the ${n} row${n === 1 ? '' : 's'}</button></div>`);
+  } catch (e) {
+    svOut(`<div class="note bad">Could not check: ${esc(e.message)}</div>`);
+  }
+  sv.running = false;
+}
+
+async function svApply() {
+  if (sv.running || !sv.plan) return;
+  sv.running = true;
+  let moved = 0, dropped = 0, failed = 0;
+  svOut('<span class="text-faint" style="font-size:12px">Moving…</span>');
+  for (const m of sv.plan) {
+    const co = (state.companies || []).find(c => str(c.field_1) === String(m.to));
+    for (const r of m.rows) {
+      const name = str(r.ServiceName_Ref);
+      try {
+        if (m.held.has(name.toLowerCase())) { await spDelete('Company_Services', r.ID); dropped++; }
+        else {
+          await spPatch('Company_Services', r.ID, {
+            CompanyID_Ref: m.to, CompanyName_Ref: str(co?.Title) || '',
+            Title: `${m.to}-${name}`,
+          });
+          m.held.add(name.toLowerCase());
+          moved++;
+        }
+      } catch (e) { failed++; }
+    }
+  }
+  svOut(`<div class="note ok"><strong>${moved} moved${dropped ? `, ${dropped} dropped as already held` : ''}` +
+        `${failed ? `, ${failed} failed` : ''}.</strong></div>`);
+  toast(`${moved} service row${moved === 1 ? '' : 's'} moved`, failed ? 'warning' : 'success');
+  sv.plan = null;
+  sv.running = false;
 }
 
 </script>
