@@ -1621,6 +1621,11 @@ async function loadLookupData() {
     populateSearchFilters();
     populateCompanyDropdowns();
     populateSCRLDropdowns();
+    /* The archive says which records have been absorbed by a merge, and that
+       answer is needed by the company search, not only by the Duplicates
+       screen. Loading it there meant the company count changed the moment you
+       visited that tab and changed back on refresh. */
+    await mgLoadArchive();
     loadJunctions();   // not awaited: the UI is usable before the tags land
   } catch (e) {
     toast('Failed to load data: ' + e.message, 'error');
@@ -5305,9 +5310,20 @@ function mgBuildGroups() {
     by.get(k).push(c);
   }
   const out = [];
-  for (const [ch, recs] of by) {
-    if (recs.length < 2) continue;
+  for (const [ch, allRecs] of by) {
+    if (allRecs.length < 2) continue;
     if (mg.skipped[ch]) continue;
+    /* An absorbed record is deliberately left in Companies, so it kept
+       regrouping with the record that absorbed it and the pair reappeared in
+       this list after every refresh. Group on the records still standing. */
+    const absorbed = allRecs.filter(r => mg.mergedItemIds.has(String(r.ID)));
+    const recs = allRecs.filter(r => !mg.mergedItemIds.has(String(r.ID)));
+    if (recs.length < 2) {
+      if (absorbed.length) out.push({ ch, recs: allRecs, absorbedCount: absorbed.length,
+                                      decisions: [], nameMismatch: false, nameSim: 1,
+                                      primaryId: (recs[0] || allRecs[0]).ID, picks: {}, merged: true });
+      continue;
+    }
     /* Default the kept record to the one Companies House currently names, then
        to the fullest. Richness alone kept "Ancon Building Products" over
        "LEVIAT LIMITED" — the old trading name over the registered one. */
@@ -5329,7 +5345,7 @@ function mgBuildGroups() {
 }
 
 function mgState(g) {
-  if (mg.done[g.ch])   return 'done';
+  if (g.merged || mg.done[g.ch]) return 'done';
   if (mg.banked[g.ch]) return 'banked';
   return g.decisions.length ? 'review' : 'clean';
 }
@@ -5392,9 +5408,11 @@ async function renderMergeList() {
     const pill = { review:['warn','needs a decision'], clean:['ok','no decision needed'],
                    banked:['', 'banked'], done:['ok','merged'] }[st];
     const names = g.recs.map(r => esc(str(r.Title))).join('<span class="text-faint"> · </span>');
-    const why = g.decisions.length
-      ? g.decisions.slice(0, 4).map(d => esc(d)).join(', ') + (g.decisions.length > 4 ? '…' : '')
-      : 'fields agree or only one record has a value';
+    const why = g.merged
+      ? `${g.absorbedCount} record${g.absorbedCount === 1 ? '' : 's'} absorbed and archived`
+      : g.decisions.length
+        ? g.decisions.slice(0, 4).map(d => esc(d)).join(', ') + (g.decisions.length > 4 ? '…' : '')
+        : 'fields agree or only one record has a value';
     return `<div style="padding:11px 0;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start">
         <div style="flex:999 1 auto;min-width:0">
           <div style="font-size:13px;font-weight:600;color:#10243a">${names}</div>
@@ -6378,8 +6396,24 @@ function mgSkipOne() {
 async function mgLoadArchive() {
   if (mg.archiveLoaded) return;
   try {
-    const rows = await spGetAll(MG_ARCHIVE_LIST, 'ID,ItemID_Ref', '', 5000);
-    rows.forEach(r => mg.mergedItemIds.add(String(r.ItemID_Ref)));
+    const rows = await spGetAll(MG_ARCHIVE_LIST, 'ID,ItemID_Ref,MergedInto', '', 5000);
+    /* The dedupe pass writes summary rows with ItemID_Ref 0. They are not a
+       merged company and must not be treated as one. */
+    for (const r of rows) {
+      const id = String(r.ItemID_Ref || '');
+      if (id && id !== '0') mg.mergedItemIds.add(id);
+    }
+    /* mg.done lived only in memory, so a refresh emptied the Merged tab and
+       every group that had already been dealt with came back as outstanding.
+       Rebuild it from the archive: find the absorbed record, take its
+       registration, and that group is done. */
+    mg.done = {};
+    const byItem = new Map((state.companies || []).map(c => [String(c.ID), c]));
+    for (const id of mg.mergedItemIds) {
+      const c = byItem.get(id);
+      const ch = c ? mgChNorm(c.RegisteredNumber ?? c.field_8) : '';
+      if (ch) mg.done[ch] = true;
+    }
     mg.archiveLoaded = true;
     mg.archiveOk = true;
   } catch (e) {
