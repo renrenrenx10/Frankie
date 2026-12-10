@@ -1096,6 +1096,7 @@ button.copill:hover { border-color:currentColor; }
         <div class="card" style="margin-bottom:13px">
           <h2 class="h2">Which record do you keep?</h2>
           <div id="md-primary"></div>
+          <div id="md-name"></div>
         </div>
         <div class="card" style="margin-bottom:13px">
           <h2 class="h2" id="md-addr-h">Addresses</h2>
@@ -1507,6 +1508,13 @@ function normaliseSCRLCompany(r) {
    Company_Capabilities / _Commodities / _Accreditations / _Markets key on the
    NuCCoL CompanyID, which is Companies.field_1. Verified against 400 companies
    whose two ids differ: 400/400 matched the CompanyID, 0/400 the item ID.
+
+   Company_Services was never covered by that check, because nothing in this
+   file read it until 10 Dec 2026. Verified the same way before it joined
+   MG_TAG_LISTS, by matching each row's CompanyName_Ref against the company
+   holding that CompanyID: 3,922 of 3,930 rows matched, the same ~100% the
+   other four lists give. It keys on the CompanyID, so mgRepointTags handles
+   it correctly and it must NOT be moved with the item id.
    NuccolSupplierMap and rolodex.html key on field_1 too.
 
    SCRL_Companies.field_2 and SCRL_Company_Components.CompanyID_Ref hold the
@@ -5528,7 +5536,12 @@ function mgPlan(g) {
       agree.push(f);
     }
   }
-  return { primary, absorbed, fields, conflicts, gains, agree, unions, sites, mainAddr };
+  const newName = mgChosenName(g, primary);
+  const renamed = newName && newName !== str(primary.Title);
+  if (renamed) fields.Title = newName;
+
+  return { primary, absorbed, fields, conflicts, gains, agree, unions, sites, mainAddr,
+           newName, renamed };
 }
 
 async function mgOpen(ch) {
@@ -5540,6 +5553,38 @@ async function mgOpen(ch) {
   try { await mgLoadGroupRows(g); await mgLoadFrankieLinks(g); renderMergeDetail(); }
   catch (e) { toast('Could not read this group\'s tags: ' + e.message, 'error'); }
   showLoading(false);
+}
+
+/* The record worth keeping and the name worth keeping are often not the same
+   one — the fullest record can be the one somebody typed "(part of supply
+   chain)" on. The name is chosen separately from the record, and the
+   registered name is offered even when no record carries it. */
+function mgNameOptions(g) {
+  const out = [];
+  const seen = new Set();
+  for (const r of g.recs) {
+    const t = str(r.Title);
+    if (!t || seen.has(t.toLowerCase())) continue;
+    seen.add(t.toLowerCase());
+    out.push({ key: String(r.ID), label: t, note: `from ${str(r.Title)}`, from: r });
+  }
+  const ch = str(mgChFacts(g).src.CH_Name);
+  if (ch && !seen.has(ch.toLowerCase()))
+    out.push({ key: 'ch', label: ch, note: 'the name Companies House holds', from: null });
+  return out;
+}
+
+function mgChosenName(g, primary) {
+  const opts = mgNameOptions(g);
+  const want = g.nameChoice;
+  const hit = opts.find(o => o.key === want);
+  return hit ? hit.label : str(primary.Title);
+}
+
+function mgSetName(key) {
+  const g = mg.open; if (!g) return;
+  g.nameChoice = key;
+  renderMergeDetail();
 }
 
 function mgSetPrimary(id) {
@@ -5810,6 +5855,7 @@ function renderMergeDetail() {
   panels.style.display = g.decision === 'merge' ? '' : 'none';
   if (g.decision === 'merge') {
     mdRenderPrimary(g, plan);
+    mdRenderName(g, plan);
     mdRenderAddresses(g, plan);
     mdRenderFrankie(g, plan);
     mdRenderFields(g, plan);
@@ -5995,6 +6041,32 @@ function mdRenderPrimary(g, plan) {
 /* Every address in the group, and what happens to it. Default: the kept
    record's address stays the main one and every other becomes a site, so the
    do-nothing path loses nothing. */
+function mdRenderName(g, plan) {
+  const el = document.getElementById('md-name');
+  if (!el) return;
+  const opts = mgNameOptions(g);
+  if (opts.length < 2) { el.innerHTML = ''; return; }
+  const current = plan.newName;
+  el.innerHTML = `<div style="margin-top:13px;padding-top:12px;border-top:1px solid var(--line)">
+      <div style="font-size:12px;font-weight:600;color:#10243a;margin-bottom:6px">
+        Name to keep${plan.renamed ? ' <span class="pill warn" style="font-weight:400">renaming</span>' : ''}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px">` +
+    opts.map(o => {
+      const on = o.label === current;
+      return `<button onclick="mgSetName('${esc(o.key)}')" style="flex:1 1 236px;text-align:left;cursor:pointer;
+          border:${on ? '2px solid #10243a' : '1px solid var(--line)'};border-radius:8px;padding:8px 10px;
+          background:${on ? '#f7fcff' : '#fff'}">
+          <div style="font-size:12px;color:#10243a;word-break:break-word">${esc(o.label)}</div>
+          <div class="text-faint" style="font-size:10.5px;margin-top:2px">${esc(o.key === 'ch' ? o.note : 'on this record')}</div>
+        </button>`;
+    }).join('') + `</div>` +
+    (plan.renamed
+      ? `<div class="text-faint" style="font-size:11px;margin-top:7px">
+           The record you keep will be renamed to this, and the company name carried on its tag and SCRL rows
+           is updated to match.</div>`
+      : '') + `</div>`;
+}
+
 function mdRenderAddresses(g, plan) {
   const list = mgAddresses(g);
   const h = document.getElementById('md-addr-h');
@@ -6354,6 +6426,24 @@ async function mgApplyGroup(g) {
   if (fkState && !fkState.ok)
     warnings.push('Frankie links were not checked for this group — worth confirming nothing still points at the absorbed record.');
 
+  /* A rename leaves the old company name denormalised on every junction row.
+     Nothing matches on CompanyName_Ref — the search index and scc.html both
+     key on CompanyID and compare tag names — so this is cosmetic, but a row
+     that says the company is called something it is not is exactly the kind of
+     thing someone later treats as evidence. Re-queried rather than tracked,
+     because rows arrived from the absorbed records during this merge. */
+  if (plan.renamed) {
+    for (const [, list, , ] of MG_TAG_LISTS) {
+      const mine = await spGetAll(list, 'ID', `CompanyID_Ref eq ${Number(survivorKey)}`, 5000);
+      for (const row of mine) await spPatch(list, row.ID, { CompanyName_Ref: plan.newName });
+    }
+    const sc = await spGetAll('SCRL_Companies', 'ID', `field_2 eq ${Number(primary.ID)}`, 5000);
+    for (const row of sc) await spPatch('SCRL_Companies', row.ID, { field_4: plan.newName });
+    const sl = await spGetAll('SCRL_Company_Components', 'ID', `CompanyID_Ref eq ${Number(primary.ID)}`, 5000);
+    for (const row of sl) await spPatch('SCRL_Company_Components', row.ID, { CompanyName_Ref: plan.newName });
+    warnings.push(`Renamed to "${plan.newName}" and the name updated on its tag and SCRL rows.`);
+  }
+
   for (const rec of plan.absorbed) mg.mergedItemIds.add(String(rec.ID));
   mg.done[g.ch] = true;
   delete mg.banked[g.ch];
@@ -6376,7 +6466,8 @@ async function mgApplyOne() {
   if (!confirm(
       `Merge ${plan.absorbed.length} record${plan.absorbed.length === 1 ? '' : 's'} into "${str(plan.primary.Title)}"?\n\n` +
       `${Object.keys(plan.fields).length} field(s) will be written to the record you are keeping.\n` +
-      `Absorbed records are archived, not deleted.` + frankieLine)) return;
+      `Absorbed records are archived, not deleted.` +
+      (plan.renamed ? `\n\nIt will also be RENAMED to "${plan.newName}".` : '') + frankieLine)) return;
   showLoading(true);
   try {
     const res = await mgApplyGroup(g);
