@@ -6595,7 +6595,12 @@ async function dtScan() {
     for (const [list, nameCol] of DT_LISTS) {
       dtOut(`<span class="text-faint" style="font-size:12px">Reading ${esc(list)}…</span>`);
       let rows;
-      try { rows = await spGetAll(list, `ID,CompanyID_Ref,${nameCol}`, '', 50000); }
+      /* $top must stay at the list view threshold. Asking for 50,000 in one
+         request throws SPQueryThrottledException on every list over 5,000 rows
+         — which is four of these five. spGetAll follows odata.nextLink, so
+         5,000 pages through the whole list the way loadJunctions already does
+         on Company_Markets at 16,361 rows. */
+      try { rows = await spGetAll(list, `ID,CompanyID_Ref,${nameCol}`, '', 5000); }
       catch (e) { plan.push({ list, error: e.message }); continue; }
       const seen = new Map();          // company|name -> lowest row id
       const kill = [];
@@ -6625,7 +6630,9 @@ function dtRenderPlan() {
   const total = plan.reduce((n, p) => n + (p.kill ? p.kill.length : 0), 0);
   const rows = plan.map(p => p.error
     ? `<tr><td style="padding:5px 8px;font-size:11.5px">${esc(p.list)}</td>
-         <td colspan="2" style="padding:5px 8px;font-size:11.5px;color:#a8650a">${esc(p.error)}</td></tr>`
+         <td colspan="2" style="padding:5px 8px;font-size:11.5px;color:#a8650a">
+           <strong>could not be read</strong><br>
+           <span style="font-size:11px">${esc(String(p.error).slice(0, 160))}</span></td></tr>`
     : `<tr><td style="padding:5px 8px;font-size:11.5px">${esc(p.list)}</td>
          <td style="padding:5px 8px;font-size:11.5px;text-align:right">${p.total.toLocaleString()}</td>
          <td style="padding:5px 8px;font-size:11.5px;text-align:right;font-weight:600">${p.kill.length.toLocaleString()}</td></tr>`
@@ -6635,7 +6642,12 @@ function dtRenderPlan() {
           <th style="text-align:right;padding:5px 8px;font-size:11px;color:#7b8ea1">Rows</th>
           <th style="text-align:right;padding:5px 8px;font-size:11px;color:#7b8ea1">Redundant</th></tr>
       ${rows}</table>` +
-    (total
+    (plan.some(p => p.error)
+      ? `<div class="note bad" style="margin-top:11px"><strong>Some lists could not be read, so this scan is incomplete.</strong>
+           Fix that before deleting anything — acting on a partial scan would leave the lists it could not read untouched
+           while reporting the job done.</div>
+         <div style="margin-top:9px"><button class="btn btn-outline btn-sm" onclick="dtScan()">Re-scan</button></div>`
+      : total
       ? `<div class="note warn" style="margin-top:11px"><strong>${total.toLocaleString()} rows would be deleted.</strong>
            Each is an exact repeat of a tag that stays on the same company, so nothing a record says changes.
            Not reversible row by row — a summary of the run is written to ${esc(MG_ARCHIVE_LIST)}.</div>
