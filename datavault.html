@@ -639,6 +639,24 @@ button.copill:hover { border-color:currentColor; }
             registration was called before — searching one of them now finds this company.</p>
         </section>
 
+        <!-- ══ COMPANIES HOUSE ═══════════════════════════════════════════════
+             Loaded 12-13 Dec 2026 from the Companies House free company data
+             product (the monthly register snapshot), not typed by anyone here.
+             Read-only on purpose: saveCompany() must never write these back,
+             or the next register load and the record will start disagreeing.
+             Collapsed by default — useful, but not needed day to day. -->
+        <section class="card" id="c-chcard" style="display:none;padding:0">
+          <details id="c-chdetails">
+            <summary style="cursor:pointer;padding:15px 17px;font-weight:600;font-size:13.5px;
+                            color:#10243a;list-style:none;display:flex;align-items:center;
+                            justify-content:space-between;gap:12px">
+              <span>Companies House</span>
+              <span id="c-chsummary" style="font-weight:400;font-size:12px;color:#6b7f92"></span>
+            </summary>
+            <div style="padding:0 17px 16px" id="c-chbody"></div>
+          </details>
+        </section>
+
       </main>
 
       <aside style="flex:1 1 282px;min-width:252px;display:flex;flex-direction:column;gap:13px">
@@ -2310,6 +2328,56 @@ function newCompany() {
   navigate('company', { company: null });
 }
 
+/* ── COMPANIES HOUSE PANEL ───────────────────────────────────────────────────
+   Everything here comes from the register load. Nothing in it is editable and
+   nothing is written back by saveCompany(); the only writer is the Python
+   loader in Pythons_Updaters/register_v2. If a value looks wrong, fix it at
+   Companies House or in the loader, not here. */
+function renderCHCard(c) {
+  const card = document.getElementById('c-chcard');
+  if (!card) return;
+  const has = v => str(v).trim() !== '';
+  const any = ['CH_Name','CH_Status','CH_RegAddress','CH_PrevNames','CH_CompanyType',
+               'CH_AccountsSize','CH_Incorporated','CH_LastConfStmt','CH_SIC1','CH_URI']
+              .some(k => has(c[k]));
+  card.style.display = any ? '' : 'none';
+  if (!any) return;
+
+  const row = (k, v) => has(v)
+    ? `<div style="display:flex;gap:12px;padding:5px 0;border-bottom:1px solid #eef2f5">
+         <div style="flex:0 0 132px;color:#6b7f92;font-size:11.5px;padding-top:1px">${esc(k)}</div>
+         <div style="flex:1 1 auto;font-size:12.5px;line-height:1.5">${v}</div></div>`
+    : '';
+  const sics = ['CH_SIC1','CH_SIC2','CH_SIC3','CH_SIC4']
+    .map(k => str(c[k]).trim()).filter(Boolean);
+  const dead = /dissolv|liquidat|administrat|strike/i.test(str(c.CH_Status));
+
+  document.getElementById('c-chbody').innerHTML =
+      row('Registered name', esc(str(c.CH_Name)))
+    + row('Status', `<span style="font-weight:600;color:${dead ? 'var(--warn)' : '#2d6a4f'}">`
+                    + `${esc(str(c.CH_Status))}</span>`)
+    + row('Company number', `<span class="mono">${esc(str(c.RegisteredNumber))}</span>`)
+    + row('Type', esc(str(c.CH_CompanyType)))
+    + row('Accounts size', esc(str(c.CH_AccountsSize)))
+    + row('Incorporated', has(c.CH_Incorporated) ? fmtDate(c.CH_Incorporated) : '')
+    + row('Last statement', has(c.CH_LastConfStmt) ? fmtDate(c.CH_LastConfStmt) : '')
+    + row('Charges outstanding', esc(str(c.CH_MortgagesOutstanding)))
+    + row('Registered office', esc(str(c.CH_RegAddress)))
+    + row('Previous names', esc(str(c.CH_PrevNames)).split(' | ').join('<br>'))
+    + row('SIC codes', sics.map(x => esc(x)).join('<br>'))
+    + (has(c.CH_URI)
+        ? `<div style="margin-top:12px"><a href="${esc(str(c.CH_URI))}" target="_blank"
+             rel="noopener" style="font-size:12.5px">Open at Companies House</a>
+             <span style="display:block;font-size:11px;color:#7a8ea0">Opens in a new tab</span></div>`
+        : '');
+
+  const bits = [];
+  if (has(c.CH_Status)) bits.push(str(c.CH_Status));
+  if (sics.length)      bits.push(sics.length + ' SIC code' + (sics.length !== 1 ? 's' : ''));
+  if (has(c.CH_LastUpdate)) bits.push('checked ' + fmtDate(c.CH_LastUpdate));
+  document.getElementById('c-chsummary').textContent = bits.join(' · ');
+}
+
 function renderCompany(company) {
   state.selectedCompany = company;
   const c = company || {};
@@ -2336,6 +2404,7 @@ function renderCompany(company) {
   setVal('c-updatedby', currentUser?.name || str(c.UpdatedBy));
 
   renderHeadPills(c);
+  renderCHCard(c);
 
   setVal('c-name', c.Title);           setVal('c-city', c.City);
   setVal('c-county', c.County);        setVal('c-postcode', c.Postcode);
