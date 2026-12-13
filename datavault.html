@@ -5413,6 +5413,14 @@ function mgBuildGroups() {
                                       primaryId: (recs[0] || allRecs[0]).ID, picks: {}, merged: true });
       continue;
     }
+    /* "Same group, keep both" writes GroupName to every record in the group and
+       is meant to settle it for good. It never did: the only thing that dropped
+       a group was mg.skipped, which lives on an in-memory object, so the pair
+       came back on the next refresh and Roy decided it again. A group whose
+       surviving records all carry the same non-empty GroupName has been
+       answered already - leave it out. Clear GroupName to bring it back. */
+    const gname = str(recs[0].GroupName).trim();
+    if (gname && recs.every(r => str(r.GroupName).trim() === gname)) continue;
     /* Default the kept record to the one Companies House currently names, then
        to the fullest. Richness alone kept "Ancon Building Products" over
        "LEVIAT LIMITED" — the old trading name over the registered one. */
@@ -5857,7 +5865,7 @@ function mgSetDecision(kind) {
 const MD_DECISIONS = [
   ['merge',  'Merge into one',        'One company filed more than once'],
   ['group',  'Same group, keep both', 'Separate legal entities under one parent'],
-  ['badch',  'Wrong CH number',       'A record carries another company’s registration'],
+  ['badch',  'Wrong CH number',       'One record carries another company’s registration - set the right one'],
   ['notdup', 'Not related',           'Leave them exactly as they are'],
 ];
 
@@ -6295,7 +6303,8 @@ function mdRenderActions(g, plan, ch) {
     merge: `<button class="btn btn-primary" onclick="mgApplyOne()">Apply this merge</button>
             <button class="btn btn-outline" onclick="mgBankOne()">Bank for later</button>`,
     group: `<button class="btn btn-primary" onclick="mgApplyGroupName()">Set the group name on all ${g.recs.length}</button>`,
-    badch: `<button class="btn btn-primary" onclick="mgFlagWrongCh()">Flag the record with the wrong number</button>`,
+    badch: `<button class="btn btn-primary" onclick="mgFixWrongCh()">Set the correct number</button>
+            <button class="btn btn-outline" onclick="mgFlagWrongCh()">Just flag it for now</button>`,
     notdup: `<button class="btn btn-primary" onclick="mgSkipOne()">Leave them alone</button>`,
   };
   el.innerHTML = by[g.decision] || by.merge;
@@ -6344,6 +6353,74 @@ async function mgApplyGroupName() {
    the wrong number, not because they are the same firm. Nothing is corrected
    automatically — the right number is not knowable from here — so the record
    is flagged for someone to fix and the group is set aside. */
+/* ── Wrong CH number, set the right one ──────────────────────────
+   Flagging alone left the wrong number in place and relied on someone editing
+   the record elsewhere, so the group returned at every refresh still carrying
+   it. Writing the number here splits the group on the next rebuild on its own,
+   because mgBuildGroups keys on the number - it needs no skip flag to stay gone.
+
+   CH_Name and its siblings are always rewritten from the new number and never
+   carried over. A record that keeps the previous company’s CH_Name is exactly
+   how Birwelco came to be labelled BILLINGTON STRUCTURES. When Companies House
+   cannot be reached they are cleared rather than kept, so nothing left on the
+   record describes a company it no longer points at. */
+async function mgFixWrongCh() {
+  const g = mg.open;
+  if (!g) return;
+  const list = g.recs.map((r, i) =>
+    `${i + 1}. ${str(r.Title)}  [${str(r.Postcode) || 'no postcode'}]`).join('\n');
+  const pick = prompt(
+    `Which record has the wrong Companies House number?\n\n${list}\n\nEnter a number 1-${g.recs.length}.`, '');
+  if (pick === null) return;
+  const i = parseInt(str(pick), 10) - 1;
+  if (!(i >= 0 && i < g.recs.length)) { toast('That is not one of the options', 'warning'); return; }
+  const rec = g.recs[i];
+
+  const typed = prompt(
+    `Correct Companies House number for "${str(rec.Title)}".\n\n` +
+    `Leading zeros are added for you, so 564720 and 00564720 both work.\n` +
+    `Scottish and Northern Irish numbers keep their prefix — SC067528, NI029649.`, '');
+  if (typed === null) return;
+  const num = mgChPad(str(typed).replace(/[^0-9A-Za-z]/g, '').toUpperCase());
+  if (!num) { toast('No number entered', 'warning'); return; }
+  if (num === mgChNorm(g.ch)) {
+    toast('That is the number it already has — nothing to change', 'warning'); return;
+  }
+  const clash = (state.companies || []).find(c =>
+    String(c.ID) !== String(rec.ID) && mgChNorm(c.RegisteredNumber ?? c.field_8) === num);
+  if (clash && !confirm(
+    `${num} is already on "${str(clash.Title)}" (record ${clash.ID}).\n\n` +
+    `Saving it here groups this record with that one instead. Continue?`)) return;
+
+  showLoading(true);
+  try {
+    const prof = await wChProfile(num);
+    if (!prof && !confirm(
+      `Companies House returned nothing for ${num}.\n\n` +
+      `The company may be dissolved, or the member session may have expired.\n\n` +
+      `Save the number anyway? The CH name, status and address on this record ` +
+      `will be cleared, so it cannot go on showing the previous company’s details.`)) {
+      showLoading(false); return;
+    }
+    const body = prof
+      ? { field_8: num, CH_Name: prof.name, CH_Status: prof.status,
+          CH_RegAddress: prof.regAddress, CH_PrevNames: prof.prevNames,
+          CH_LastUpdate: new Date().toISOString() }
+      : { field_8: num, CH_Name: '', CH_Status: '', CH_RegAddress: '', CH_PrevNames: '' };
+    body.field_23 = new Date().toISOString();
+    body.field_24 = str(currentUser?.name || currentUser?.username) || 'DataVault';
+    await spPatch('Companies', rec.ID, body);
+    const merged = normaliseCompany({ ...rec, ...body, RegisteredNumber: num });
+    const idx = state.companies.findIndex(x => x.ID === rec.ID);
+    if (idx >= 0) state.companies[idx] = merged;
+    mg.skipped[g.ch] = true;
+    toast(prof ? `"${str(rec.Title)}" set to ${num} — ${prof.name}`
+               : `"${str(rec.Title)}" set to ${num} — Companies House details cleared`, 'success');
+    navigate('mergeList');
+  } catch (e) { toast('Stopped: ' + e.message, 'error'); }
+  showLoading(false);
+}
+
 async function mgFlagWrongCh() {
   const g = mg.open;
   if (!g) return;
