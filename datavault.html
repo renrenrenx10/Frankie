@@ -1739,10 +1739,15 @@ function populateSCRLDropdowns() {
    DASHBOARD
    ══════════════════════════════════════════════════════════════════════════ */
 function renderDashboard() {
-  document.getElementById('stat-companies').textContent = state.companies.length || '—';
+  /* An absorbed record stays in Companies so the merge can be undone, but it
+     is not a company any more. The search has always dropped it; the dashboard
+     never did, so this read 4,003 after 273 merges and every completeness
+     percentage was computed over records the search will not return. */
+  const live = state.companies.filter(c => !mgIsMerged(c));
+  document.getElementById('stat-companies').textContent = live.length || '—';
   document.getElementById('stat-scrls').textContent     = state.scrls.length || '—';
   document.getElementById('stat-caps').textContent      = state.capabilities.length || '—';
-  const noId = state.companies.filter(c => !companyTagKey(c)).length;
+  const noId = live.filter(c => !companyTagKey(c)).length;
   document.getElementById('stat-noid').textContent = String(noId);
 
   const tagsReady = tagIndex.caps.size > 0;
@@ -1751,11 +1756,11 @@ function renderDashboard() {
     { label:'60 to 84%',    min:60, n:0, col:'#d98f0a' },
     { label:'Under 60%',    min:0,  n:0, col:'#c0392b' },
   ];
-  for (const c of state.companies) {
+  for (const c of live) {
     const pct = completeness(c, tagsReady ? tagCountsFor(c) : null).pct;
     (buckets.find(b => pct >= b.min) || buckets[2]).n++;
   }
-  const total = state.companies.length || 1;
+  const total = live.length || 1;
   document.getElementById('dash-complete').innerHTML = buckets.map(b => `
     <div style="margin-bottom:9px">
       <div style="display:flex;font-size:12.5px;margin-bottom:3px">
@@ -4531,7 +4536,7 @@ function renderAssessResults() {
   const { rows, prompt, total } = assessSearchResults();
   if (prompt) {
     el.innerHTML = '<div style="display:flex;flex-direction:column;gap:6px">'
-      + `<div class="empty-state" style="padding:14px">Type a name, town or capability to search ${state.companies.length.toLocaleString()} firms, or pick a chip above</div>`
+      + `<div class="empty-state" style="padding:14px">Type a name, town or capability to search ${state.companies.filter(c => !mgIsMerged(c)).length.toLocaleString()} firms, or pick a chip above</div>`
       + createRow + '</div>';
     return;
   }
@@ -6667,10 +6672,22 @@ async function mgLoadArchive() {
        registration, and that group is done. */
     mg.done = {};
     const byItem = new Map((state.companies || []).map(c => [String(c.ID), c]));
+    /* A number is finished when fewer than two records are still standing on
+       it - not merely because one of its records was archived. Marking the
+       whole number done on the first absorption hid three-record groups under
+       Merged after only one had been dealt with: Special Melted Products and
+       H R Blowers each sat there with two live records still sharing a
+       registration and no way to reach them from Needs a decision. */
+    const liveOn = new Map();
+    for (const c of (state.companies || [])) {
+      if (mg.mergedItemIds.has(String(c.ID))) continue;
+      const k = mgChNorm(c.RegisteredNumber ?? c.field_8);
+      if (k) liveOn.set(k, (liveOn.get(k) || 0) + 1);
+    }
     for (const id of mg.mergedItemIds) {
       const c = byItem.get(id);
       const ch = c ? mgChNorm(c.RegisteredNumber ?? c.field_8) : '';
-      if (ch) mg.done[ch] = true;
+      if (ch && (liveOn.get(ch) || 0) < 2) mg.done[ch] = true;
     }
     mg.archiveLoaded = true;
     mg.archiveOk = true;
