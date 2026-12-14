@@ -5261,8 +5261,12 @@ function exportSheet(which) {
    The tag lists key on the NuCCoL CompanyID (field_1). SCRL_Companies.field_2
    and SCRL_Company_Components.CompanyID_Ref key on the SharePoint item ID.
    A merge re-points BOTH, with different numbers, and 3,318 values are in use
-   as both. mgRepointTags() and mgRepointSCRL() are deliberately separate
-   functions so neither can be called with the wrong key.
+   as both. mgApplyGroup() re-points them in separate numbered sections (2 for
+   the tag lists, 3 for the SCRL lists) so neither is reached with the wrong
+   key. Each section must write the denormalised CompanyName_Ref alongside the
+   id: an id-only re-point leaves the absorbed firm's name sitting over the
+   survivor's data, which is how Heatrod's ATEX and IECEx came to be filed
+   against Hambleton Holdings.
 
    Nothing is deleted. Every absorbed record is written whole to
    Company_Archive before a single field changes, and the merge refuses to run
@@ -5718,7 +5722,7 @@ async function mgLoadGroupRows(g) {
      numbers — see THE TWO KEY SPACES. */
   if (itemIds.length) {
     out.scrlCompanies = await spGetAll('SCRL_Companies', 'ID,field_1,field_2,field_4', orOn('field_2', itemIds));
-    out.scrlLinks     = await spGetAll('SCRL_Company_Components', 'ID,SCRL_ID_Ref,ComponentID_Ref,CompanyID_Ref',
+    out.scrlLinks     = await spGetAll('SCRL_Company_Components', 'ID,SCRL_ID_Ref,ComponentID_Ref,CompanyID_Ref,CompanyName_Ref',
                                         orOn('CompanyID_Ref', itemIds));
   }
   mg.rows[g.ch] = out;
@@ -6532,7 +6536,13 @@ async function mgApplyGroup(g) {
       await spPatch('SCRL_Companies', row.ID, { field_2: Number(primary.ID), field_4: str(primary.Title) });
     }
     for (const row of rows.scrlLinks.filter(x => str(x.CompanyID_Ref) === str(rec.ID))) {
-      await spPatch('SCRL_Company_Components', row.ID, { CompanyID_Ref: Number(primary.ID) });
+      /* Both fields, every time. An id-only re-point leaves the absorbed
+         firm's name sitting over the survivor's data, and the name is all
+         anyone sees on the assessment. */
+      await spPatch('SCRL_Company_Components', row.ID, {
+        CompanyID_Ref:   Number(primary.ID),
+        CompanyName_Ref: str(primary.Title),
+      });
     }
   }
 
