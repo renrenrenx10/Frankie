@@ -146,7 +146,9 @@ main { flex:1; min-width:0; overflow-y:auto; }
 .as-cand-desc { font-size:12px; color:var(--ink2,var(--muted)); margin-top:5px; line-height:1.5; }
 .as-cand-tags { display:flex; flex-wrap:wrap; gap:4px; margin-top:7px; align-items:center; }
 .as-cand-comps { margin-top:9px; display:flex; flex-direction:column; gap:4px; }
-.as-cand-comps label { display:flex; align-items:center; gap:7px; font-size:12.5px; cursor:pointer; }
+.as-cand-comps label { font-size:12.5px; }
+.as-comprow { border:1px solid var(--line); border-radius:6px; padding:7px 9px; }
+.as-comprow.linked { opacity:.7; }
 .as-ccard { border:1px solid var(--line); border-radius:6px; padding:8px 11px; margin-bottom:6px; cursor:pointer; background:var(--card); }
 .as-ccard:hover { border-color:var(--accent2); }
 .as-ccard.sel { background:#f7fcff; border:2px solid var(--accent); padding:7px 10px; }
@@ -5334,7 +5336,15 @@ function assessSuggestedCached(comp) {
   return _asSugCache.get(key);
 }
 
+/* A saved mapping is an assessor's decision and beats anything derived from
+   the component's wording, so once one exists it is what matching uses —
+   everywhere, not just in the chips. This is the lever on a list that comes
+   back too broad: map the component to the capabilities that actually
+   describe it and the generic fabrication terms stop being searched. */
 function assessSuggestedNames(comp) {
+  const saved = asMappedList(comp && comp.MappedCapabilities)
+          .concat(asMappedList(comp && comp.MappedCommodities));
+  if (saved.length) return saved;
   const s = assessSuggestedCached(comp);
   return s.product.concat(s.process).map(x => x.name);
 }
@@ -5402,6 +5412,17 @@ function assessMultiMatchRows() {
   for (const v of assessVocab()) rarity.set(v.name, Math.log(1 + firms / Math.max(1, v.n)));
   const weigh = hits => hits.reduce((n, h) => n + (rarity.get(h) || 1), 0);
 
+  /* A capability held by more than a tenth of the register does not pick a
+     firm out — Fabrication Med-integrity Structures covers 513 firms and
+     Precision & General Machining 461, so on a SCRL whose components are
+     described only by generic methods every competent fabricator matches
+     every component and the list reads "6 of 6" all the way down. A firm has
+     to match at least one capability narrower than that to appear here; the
+     broad ones still count towards the ranking, they just cannot be the whole
+     reason a firm is listed. */
+  const DISC = Math.log(1 + 10);
+  const discriminating = h => (rarity.get(h) || 0) >= DISC;
+
   const out = [];
   for (const co of state.companies) {
     if (typeof mgIsMerged === 'function' && mgIsMerged(co)) continue;
@@ -5421,26 +5442,32 @@ function assessMultiMatchRows() {
     if (byComp.size < AS_MULTI_MIN) continue;
     const on = linked.get(str(co.ID)) || new Set();
     const matches = [...byComp.values()]
-      .map(m => ({ comp: m.comp, hits: m.hits, linked: on.has(String(m.comp.ID)) }))
+      .map(m => ({ comp: m.comp, hits: m.hits, disc: m.hits.filter(discriminating),
+                   linked: on.has(String(m.comp.ID)) }))
       .sort((a, b) => (a.linked === b.linked ? 0 : a.linked ? 1 : -1)
                    || b.hits.length - a.hits.length
                    || (a.comp.ItemNumber || 0) - (b.comp.ItemNumber || 0));
     const open = matches.filter(m => !m.linked).length;
     if (!open) continue;
+    const discComps = matches.filter(m => m.disc.length).length;
+    // Multi-component means closely matching more than one, not matching one
+    // closely and the rest on general fabrication.
+    if (discComps < AS_MULTI_MIN) continue;
     const best = matches.reduce((acc, m) => {
       for (const h of m.hits) if (!acc || (rarity.get(h) || 0) > (rarity.get(acc) || 0)) acc = h;
       return acc;
     }, '');
-    out.push({ co, matches, open, best,
+    out.push({ co, matches, open, best, discComps,
                strength: matches.reduce((n, m) => n + weigh(m.hits), 0) });
   }
   out.sort((a, b) => b.strength - a.strength
                   || b.matches.length - a.matches.length
                   || str(a.co.Title).localeCompare(str(b.co.Title)));
+  _asMultiTotal = out.length;
   return out.slice(0, AS_MULTI_CAP);
 }
 
-let _asMulti = null;
+let _asMulti = null, _asMultiTotal = 0;
 function assessMulti() {
   if (!_asMulti) _asMulti = assessMultiMatchRows();
   return _asMulti;
@@ -5455,18 +5482,22 @@ function renderAssessFirmRail() {
   const head = document.querySelector('.as-rail-head strong');
   if (head) head.textContent = 'Multi-component';
   if (!rows.length) {
-    el.innerHTML = '<div class="empty-state">No firm matches more than one component on this SCRL. '
+    el.innerHTML = '<div class="empty-state">No firm closely matches more than one component on this SCRL. '
       + 'The suggestions come from each component&rsquo;s materials and methods, so filling those in gives this more to work with.</div>';
     return;
   }
   const key = "onkeydown=\"if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}\"";
-  el.innerHTML = rows.map(r => '<div class="as-ccard' + (str(state.assessFirm) === str(r.co.ID) ? ' sel' : '') + '"'
+  el.innerHTML = (_asMultiTotal > rows.length
+      ? '<div style="font-size:11.5px;color:var(--faint);padding:2px 4px 7px">Strongest ' + rows.length
+        + ' of ' + _asMultiTotal.toLocaleString() + ' — map the components to narrow this</div>'
+      : '')
+    + rows.map(r => '<div class="as-ccard' + (str(state.assessFirm) === str(r.co.ID) ? ' sel' : '') + '"'
     + ' role="button" tabindex="0" ' + key
     + ' onclick="pickAssessFirm(\'' + jsAttr(String(r.co.ID)) + '\')">'
     + '<div style="font-weight:600;font-size:13px">' + esc(str(r.co.Title)) + '</div>'
     + '<div style="font-size:11.5px;color:var(--muted)">'
-    +   r.matches.length + ' component' + (r.matches.length === 1 ? '' : 's')
-    +   ' · ' + r.open + ' to add</div>'
+    +   r.discComps + ' close match' + (r.discComps === 1 ? '' : 'es')
+    +   ' of ' + r.matches.length + ' · ' + r.open + ' to add</div>'
     + (r.best ? '<div style="font-size:11px;color:var(--faint)">' + esc(r.best) + '</div>' : '')
     + '</div>').join('');
 }
@@ -5501,16 +5532,40 @@ function renderAssessFirmPanel() {
   const nPick = state.assessPick.size;
   const allMatched = [...new Set(row.matches.flatMap(m => m.hits))];
 
+  /* A div, not a label: the row carries its own RAG and note, and a click on
+     either inside a label would toggle the checkbox. */
   const comps = '<div class="as-cand-comps">'
-    + row.matches.map(m => '<label' + (m.linked ? ' style="cursor:default;opacity:.7"' : '') + '>'
-        + '<input type="checkbox" ' + (m.linked ? 'checked disabled' : (state.assessPick.has(String(m.comp.ID)) ? 'checked' : ''))
-        + ' onchange="toggleAssessPick(\'' + jsAttr(String(m.comp.ID)) + '\')">'
-        + '<span style="font-weight:600;min-width:180px">' + esc(str(m.comp.Title)) + '</span>'
-        + ragLetter(m.comp.RAG_Status)
-        + (m.linked ? '<span class="chip" style="font-size:11px">already on it</span>'
-                    : '<span class="chip match" style="font-size:11px" title="' + esc(m.hits.join(', ')) + '">'
-                      + m.hits.length + ' match' + (m.hits.length === 1 ? '' : 'es') + '</span>')
-        + '</label>').join('')
+    + row.matches.map(m => {
+        const id = String(m.comp.ID);
+        const on = state.assessPick.has(id);
+        return '<div class="as-comprow' + (m.linked ? ' linked' : '') + '">'
+        + '<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">'
+        +   '<input type="checkbox" id="as-fpick-' + esc(id) + '" '
+        +     (m.linked ? 'checked disabled' : (on ? 'checked' : ''))
+        +     ' onchange="toggleAssessPick(\'' + jsAttr(id) + '\')">'
+        +   '<label for="as-fpick-' + esc(id) + '" style="font-weight:600;min-width:180px;cursor:'
+        +     (m.linked ? 'default' : 'pointer') + '">' + esc(str(m.comp.Title)) + '</label>'
+        +   ragLetter(m.comp.RAG_Status)
+        +   (m.linked
+              ? '<span class="chip" style="font-size:11px">already on it</span>'
+              : '<span class="chip' + (m.disc.length ? ' match' : '') + '" style="font-size:11px" title="'
+                + esc(m.hits.join(', ')) + '">'
+                + (m.disc.length ? m.disc.length + ' close of ' + m.hits.length
+                                 : m.hits.length + ' broad only') + '</span>')
+        + '</div>'
+        + (m.linked ? '' :
+            '<div style="display:flex;align-items:center;gap:7px;margin:5px 0 0 25px;flex-wrap:wrap"'
+            + (on ? '' : ' hidden') + ' id="as-frow-' + esc(id) + '">'
+            + '<label class="sr-only" for="as-frag-' + esc(id) + '">RAG for ' + esc(str(m.comp.Title)) + '</label>'
+            + '<select id="as-frag-' + esc(id) + '" style="padding:3px 6px;font-size:12px">'
+            +   '<option value="">RAG —</option><option>Green</option><option>Amber</option>'
+            +   '<option>Red</option><option>Grey</option></select>'
+            + '<label class="sr-only" for="as-fnote-' + esc(id) + '">Note for ' + esc(str(m.comp.Title)) + '</label>'
+            + '<input type="text" id="as-fnote-' + esc(id) + '" placeholder="Citation or comment for this component"'
+            + ' style="flex:1 1 240px;min-width:170px;padding:4px 7px;font-size:12px">'
+            + '</div>')
+        + '</div>';
+      }).join('')
     + '</div>';
 
   const action = '<button class="btn btn-outline btn-sm" onclick="clearAssessFirm()">Back to the list</button>';
@@ -5518,16 +5573,14 @@ function renderAssessFirmPanel() {
   el.innerHTML = '<div class="card">'
     + assessCoreCard(row.co, { matched: allMatched, action: action, body: comps })
     + '<div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">'
-    +   '<span style="font-size:11.5px;color:var(--muted)">RAG</span>'
-    +   '<select id="sd-as-firmrag" style="padding:3px 6px;font-size:12px">'
-    +     '<option value="">—</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select>'
-    +   '<input id="sd-as-firmnote" type="text" placeholder="Citation or note (optional)"'
-    +     ' style="flex:1 1 220px;min-width:160px;padding:4px 7px;font-size:12px">'
     +   '<button class="btn btn-primary btn-sm" id="sd-as-firmgo" ' + (nPick ? '' : 'disabled')
     +     ' onclick="addFirmToPickedComponents()">Add to ' + nPick + ' component' + (nPick === 1 ? '' : 's') + '</button>'
     + '</div>'
-    + '<p class="as-note">The note and RAG are written once against the firm on this SCRL; each ticked component gets its own link. '
-    + 'Only components this firm matches are listed — add it to anything else from the component view.</p>'
+    + '<p class="as-note">Each ticked component takes its own RAG and comment, because a firm is rarely the same '
+    + 'answer for two different parts. <strong>Close</strong> counts only capabilities narrow enough to pick a firm '
+    + 'out; <strong>broad only</strong> means the match is on general machining or fabrication, which almost every '
+    + 'fabricator carries. Only components this firm matches are listed — add it to anything else from the '
+    + 'component view.</p>'
     + '</div>';
 }
 
@@ -5540,7 +5593,16 @@ function clearAssessFirm() {
 
 function toggleAssessPick(id) {
   if (state.assessPick.has(id)) state.assessPick.delete(id); else state.assessPick.add(id);
-  renderAssessFirmPanel();
+  // Show or hide that row's RAG and note in place. Re-rendering the panel
+  // would throw away anything already typed into the other rows.
+  const row = document.getElementById('as-frow-' + id);
+  if (row) row.hidden = !state.assessPick.has(id);
+  const go = document.getElementById('sd-as-firmgo');
+  if (go) {
+    const n = state.assessPick.size;
+    go.disabled = !n;
+    go.textContent = 'Add to ' + n + ' component' + (n === 1 ? '' : 's');
+  }
 }
 
 async function addFirmToPickedComponents() {
@@ -5548,8 +5610,6 @@ async function addFirmToPickedComponents() {
   if (!ids.length || !state.selectedSCRL || !state.selectedSCRL.ID) return;
   const itemId = parseInt(state.assessFirm, 10);
   if (!Number.isFinite(itemId)) { toast('Could not find that firm', 'error'); return; }
-  const rag  = document.getElementById('sd-as-firmrag') ? document.getElementById('sd-as-firmrag').value || null : null;
-  const note = str(document.getElementById('sd-as-firmnote') ? document.getElementById('sd-as-firmnote').value : '');
   const btn  = document.getElementById('sd-as-firmgo');
   if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
   showLoading(true);
@@ -5558,9 +5618,13 @@ async function addFirmToPickedComponents() {
     const comp = state.scrlComponents.find(c => String(c.ID) === String(cid));
     if (!comp) { failed++; continue; }
     try {
+      const ragEl  = document.getElementById('as-frag-' + cid);
+      const noteEl = document.getElementById('as-fnote-' + cid);
       const ok = await linkFirmToComponent({
         scrlId: state.selectedSCRL.ID, scrlTitle: str(state.selectedSCRL.Title),
-        compId: comp.ID, compTitle: str(comp.Title), itemId: itemId, rag: rag, note: note,
+        compId: comp.ID, compTitle: str(comp.Title), itemId: itemId,
+        rag: (ragEl && ragEl.value) || null,
+        componentNote: str(noteEl && noteEl.value),
       });
       if (ok === false) failed++; else added++;
     } catch (e) { failed++; }
@@ -5698,10 +5762,12 @@ function renderAssessResults() {
         const caps = (k && tagIndex.caps.get(k)) || new Set();
         return assessCoreCard(c, {
           matched: inScope.filter(n => caps.has(n)),
-          action: `<span style="font-size:11.5px;color:var(--muted)">RAG</span>
-            <label class="sr-only" for="as-rag-${c.ID}">RAG for ${esc(c.Title)}</label>
+          action: `<label class="sr-only" for="as-rag-${c.ID}">RAG for ${esc(c.Title)}</label>
             <select id="as-rag-${c.ID}" style="padding:3px 6px;font-size:12px">
-              <option value="">—</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select>
+              <option value="">RAG —</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select>
+            <label class="sr-only" for="as-note-${c.ID}">Note for ${esc(c.Title)}</label>
+            <input type="text" id="as-note-${c.ID}" placeholder="Citation or comment"
+                   style="width:190px;padding:4px 7px;font-size:12px">
             <button class="btn btn-primary btn-sm" onclick="addFirmToComponent(${c.ID})">Add</button>`,
         });
       }).join('') : '<div class="empty-state" style="padding:14px">Nothing matches that</div>')
@@ -5726,6 +5792,7 @@ async function addFirmToComponent(companyItemId) {
   const firm = state.companies.find(c => c.ID === companyItemId);
   if (!comp || !firm) { toast('Could not find that firm', 'error'); return; }
   const rag   = document.getElementById('as-rag-' + companyItemId)?.value || null;
+  const cNote = str(document.getElementById('as-note-' + companyItemId)?.value);
   const scrlId = state.selectedSCRL.ID;
   showLoading(true);
   try {
@@ -5753,6 +5820,7 @@ async function addFirmToComponent(companyItemId) {
       ComponentID_Ref:   compId,
       ComponentName_Ref: comp.Title,
       RAG_Status:        rag,
+      ...(cNote ? { Notes: cNote } : {}),
     });
     toast(`${firm.Title} added to ${comp.Title}`, 'success');
     await writeAssessedTags({ scrlId, compId, itemId: companyItemId, rag });
@@ -5999,7 +6067,7 @@ function setAssessRag(k) {
    level and note are sent only when given. The Firms tab owns field_9 and
    field_8; a blank written over an existing value is a silent data loss, which
    is how saveSCRL once blanked Version1. */
-async function linkFirmToComponent({ scrlId, scrlTitle, compId, compTitle, itemId, rag = null, level = null, note = '' }) {
+async function linkFirmToComponent({ scrlId, scrlTitle, compId, compTitle, itemId, rag = null, level = null, note = '', componentNote = '' }) {
   const firm = state.companies.find(c => c.ID === itemId);
   if (!firm) { toast('Could not find that firm', 'error'); return false; }
   const dupe = await spGetAll('SCRL_Company_Components', 'ID',
@@ -6021,7 +6089,7 @@ async function linkFirmToComponent({ scrlId, scrlTitle, compId, compTitle, itemI
     if (str(note)) body.field_8 = str(note);
     await spPost('SCRL_Companies', body);
   }
-  await spPost('SCRL_Company_Components', {
+  const linkBody = {
     Title:             `${scrlTitle}-${firm.Title}-${compTitle}`,
     SCRL_ID_Ref:       scrlId,
     CompanyID_Ref:     itemId,
@@ -6029,7 +6097,11 @@ async function linkFirmToComponent({ scrlId, scrlTitle, compId, compTitle, itemI
     ComponentID_Ref:   compId,
     ComponentName_Ref: compTitle,
     RAG_Status:        rag,
-  });
+  };
+  // Only when there is something to write: a blank over an existing value is
+  // how data gets lost, which is why this screen left notes alone before.
+  if (str(componentNote)) linkBody.Notes = str(componentNote);
+  await spPost('SCRL_Company_Components', linkBody);
   await writeAssessedTags({ scrlId, compId, itemId, rag });
   return true;
 }
