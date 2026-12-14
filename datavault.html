@@ -4063,9 +4063,11 @@ function buildComponentImport(text) {
       const raw = get(field);
       if (!raw) { rec.body[field] = (kind === 'text') ? '' : null; return; }
       if (kind === 'int') {
-        const v = parseInt(raw, 10);
-        if (isNaN(v)) { rec.problems.push(`${label} "${raw}" is not a whole number`); rec.body[field] = null; }
-        else rec.body[field] = v;
+        /* Not parseInt: it reads "7a" as 7 and "12 (spare)" as 12, so a typo
+           would be written as a confident wrong number. The whole cell has to
+           be an integer or the row is held back. */
+        if (!/^-?\d+$/.test(raw)) { rec.problems.push(`${label} "${raw}" is not a whole number`); rec.body[field] = null; }
+        else rec.body[field] = parseInt(raw, 10);
       } else if (kind === 'choice') {
         const list = COMP_CHOICES[field] || [];
         const hit = list.find(v => v.toLowerCase() === raw.toLowerCase());
