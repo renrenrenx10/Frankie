@@ -839,6 +839,12 @@ button.copill:hover { border-color:currentColor; }
       <div class="tabpane" id="sd-pane-components">
         <div style="display:flex;flex-wrap:wrap;gap:13px;align-items:flex-start">
           <div style="flex:999 1 430px;min-width:330px">
+            <div style="display:flex;align-items:center;gap:7px;margin-bottom:9px;flex-wrap:wrap">
+              <button class="btn btn-outline btn-sm" onclick="downloadComponentTemplate()">Download template</button>
+              <button class="btn btn-outline btn-sm" onclick="document.getElementById('sd-imp-file').click()">Upload filled template</button>
+              <input type="file" id="sd-imp-file" accept=".csv,text/csv" hidden onchange="onComponentTemplateChosen(this)">
+            </div>
+            <div id="sd-imp-panel" style="display:none;margin-bottom:11px"></div>
             <div class="gallery">
               <div class="gallery-head">
                 <span class="col" style="flex:0 0 40px">#</span>
@@ -861,7 +867,8 @@ button.copill:hover { border-color:currentColor; }
               <div class="field"><label class="fl" for="sd-comp-qtysys">Qty / system</label><input type="number" id="sd-comp-qtysys"></div>
             </div>
             <div class="field"><label class="fl" for="sd-comp-name">Component</label><input type="text" id="sd-comp-name"></div>
-            <div class="field"><label class="fl" for="sd-comp-area">System area</label><input type="text" id="sd-comp-area"></div>
+            <div class="field"><label class="fl" for="sd-comp-area">System area</label>
+              <select id="sd-comp-area"></select></div>
             <div class="field"><label class="fl" for="sd-comp-desc">Description</label><textarea id="sd-comp-desc" rows="2"></textarea></div>
             <div class="field"><label class="fl" for="sd-comp-materials">Materials</label><input type="text" id="sd-comp-materials"></div>
             <div class="field"><label class="fl" for="sd-comp-dims">Key dimensions</label><input type="text" id="sd-comp-dims"></div>
@@ -873,9 +880,9 @@ button.copill:hover { border-color:currentColor; }
             <div class="field"><label class="fl" for="sd-comp-codes">Codes and standards</label><input type="text" id="sd-comp-codes"></div>
             <div class="grid g2">
               <div class="field"><label class="fl" for="sd-comp-status">Assessment status</label>
-                <select id="sd-comp-status"><option value="">—</option><option>Not started</option><option>In progress</option><option>Complete</option></select></div>
+                <select id="sd-comp-status"></select></div>
               <div class="field"><label class="fl" for="sd-comp-rag">RAG</label>
-                <select id="sd-comp-rag"><option value="">—</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select></div>
+                <select id="sd-comp-rag"></select></div>
             </div>
             <div class="field"><label class="fl" for="sd-comp-notes">Component notes</label><textarea id="sd-comp-notes" rows="2"></textarea></div>
             <div class="field"><label class="fl" for="sd-comp-author">Author</label><input type="text" id="sd-comp-author"></div>
@@ -3853,6 +3860,8 @@ function renderSCRLDetail(scrl) {
     ? state.assessing.componentId : null;
   state.assessScope = new Set();
   document.getElementById('sd-firm-panel').style.display = 'none';
+  // A preview left open on another SCRL would otherwise write into this one.
+  _compImport = null; impOut('');
   renderAssess();
 }
 
@@ -3899,6 +3908,259 @@ async function saveSCRL() {
 /* ── components ───────────────────────────────────────────────────────────── */
 const COMPONENT_SELECT = 'ID,ItemNumber,Title,SystemArea,AssessmentStatus,RAG_Status,Description,Spec,Materials,MfgMethods,CodesStandards,MassKg,KeyDimensions,Quantity,QuantitySystem,ComponentNotes,Author0';
 
+/* ── component choice lists ────────────────────────────────────────────────
+   SharePoint Choice columns reject anything off-list, so these have to match
+   the SCRL_Components field definitions exactly. Taken from the list schema,
+   14 Dec 2026. Two things were wrong before:
+     - System area was a free-text input against a 14-value choice column, so
+       anything typed off-list would be refused on save.
+     - "In Progress – Review" carries an en dash (U+2013) and 55 of the 57
+       component rows hold it, but the status dropdown offered only
+       "Not started / In progress / Complete" — wrong case, and no way to set
+       the value almost every row is on, so saving an edited component through
+       this form dropped its status.
+   The template importer below validates against these same lists, so the
+   allowed values live in one place.                                          */
+const COMP_CHOICES = {
+  SystemArea: ['Nuclear Island', 'Conventional Island', 'BOP', 'EC&I',
+    'Refueling equipment & servicing', 'Liquid Waste Management System',
+    'Condensate and Feedwater System', 'Cranes, Hoists and Elevators',
+    'Fusion Island (Tokamak & Nuclear Systems)',
+    'Heat Extraction & Power Conversion Island',
+    'Remote Handling & Maintenance Systems', 'Electrical Power Systems',
+    'Waste & Detritiation Systems', 'Other'],
+  AssessmentStatus: ['Not Started', 'In Progress', 'In Progress – Review', 'Complete'],
+  RAG_Status: ['Grey', 'Red', 'Amber', 'Green'],
+};
+
+function fillComponentChoices() {
+  const put = (id, list) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = '<option value="">—</option>' +
+      list.map(v => `<option>${esc(v)}</option>`).join('');
+  };
+  put('sd-comp-area',   COMP_CHOICES.SystemArea);
+  put('sd-comp-status', COMP_CHOICES.AssessmentStatus);
+  put('sd-comp-rag',    COMP_CHOICES.RAG_Status);
+}
+document.addEventListener('DOMContentLoaded', fillComponentChoices);
+
+/* A stored value missing from the list would blank the select, and then blank
+   the column on the next save. Keep it as an option instead. */
+function setChoice(id, v) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const val = (v === null || v === undefined) ? '' : String(v);
+  if (val && !Array.from(el.options).some(o => o.value === val || o.text === val)) {
+    el.insertAdjacentHTML('beforeend', `<option>${esc(val)}</option>`);
+  }
+  el.value = val;
+}
+
+/* ── component template: download, preview, write ──────────────────────────
+   Replaces typing twenty components in one at a time. Nothing reaches
+   SharePoint until the preview is confirmed — parse, show what would happen,
+   then write — and the writes go through this page on the signed-in session,
+   the same as any other save here.                                           */
+const COMP_IMPORT_COLS = [
+  ['ItemNumber',       'Item no',             'int'],
+  ['Title',            'Component',           'text'],
+  ['SystemArea',       'System area',         'choice'],
+  ['Quantity',         'Qty',                 'int'],
+  ['QuantitySystem',   'Qty / system',        'int'],
+  ['Description',      'Description',         'text'],
+  ['Spec',             'Spec',                'text'],
+  ['Materials',        'Materials',           'text'],
+  ['MfgMethods',       'Mfg methods',         'text'],
+  ['CodesStandards',   'Codes and standards', 'text'],
+  ['MassKg',           'Mass (kg)',           'text'],
+  ['KeyDimensions',    'Key dimensions',      'text'],
+  ['AssessmentStatus', 'Assessment status',   'choice'],
+  ['RAG_Status',       'RAG',                 'choice'],
+  ['ComponentNotes',   'Component notes',     'text'],
+  ['Author0',          'Author',              'text'],
+];
+
+let _compImport = null;
+
+function impOut(h) {
+  const el = document.getElementById('sd-imp-panel');
+  if (!el) return;
+  el.innerHTML = h;
+  el.style.display = h ? 'block' : 'none';
+}
+
+function downloadComponentTemplate() {
+  const t = state.selectedSCRL && state.selectedSCRL.Title;
+  const slug = String(t || 'SCRL').replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'SCRL';
+  downloadCsv(slug + '_components_template.csv', [COMP_IMPORT_COLS.map(c => c[1])]);
+  toast('Template downloaded', 'success');
+}
+
+/* Quoted fields matter: component specs carry commas and real newlines
+   (MfgMethods is often a multi-line list), so a split on commas would shred
+   them. */
+function parseCsvText(text) {
+  const rows = [];
+  let row = [], cur = '', q = false;
+  const t = String(text).replace(/^﻿/, '');
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) {
+      if (ch !== '"') cur += ch;
+      else if (t[i + 1] === '"') { cur += '"'; i++; }
+      else q = false;
+    } else if (ch === '"') q = true;
+    else if (ch === ',') { row.push(cur); cur = ''; }
+    else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
+    else if (ch !== '\r') cur += ch;
+  }
+  if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+  return rows;   // every row, so a reported line number matches the file
+}
+
+const _blankRow = r => !r.some(c => String(c == null ? '' : c).trim() !== '');
+
+const _normHdr = v => String(v == null ? '' : v).toLowerCase().replace(/[^a-z0-9]/g, '');
+
+function buildComponentImport(text) {
+  const rows = parseCsvText(text);
+  const hdrAt = rows.findIndex(r => !_blankRow(r));
+  if (hdrAt < 0) return { error: 'The file is empty.' };
+  if (!rows.slice(hdrAt + 1).some(r => !_blankRow(r))) {
+    return { error: 'No data rows under the header.' };
+  }
+  const hdrRaw = rows[hdrAt];
+  const hdr = hdrRaw.map(_normHdr);
+  const colIx = {};
+  COMP_IMPORT_COLS.forEach(([field, label]) => {
+    const i = hdr.indexOf(_normHdr(label));
+    if (i >= 0) colIx[field] = i;
+  });
+  if (colIx.Title === undefined) {
+    return { error: 'No "Component" column — use the downloaded template as the header row.' };
+  }
+  const known = new Set(COMP_IMPORT_COLS.map(c => _normHdr(c[1])));
+  const extra = hdrRaw.filter((h, i) => String(h).trim() && !known.has(hdr[i]));
+  const taken = new Set((state.scrlComponents || [])
+    .map(c => (c.ItemNumber == null ? '' : String(c.ItemNumber))).filter(Boolean));
+  const seen = new Set();
+  const out = [];
+
+  rows.slice(hdrAt + 1).forEach((r, n) => {
+    if (_blankRow(r)) return;                      // blank line, not a row to add
+    const get = f => colIx[f] === undefined ? '' : String(r[colIx[f]] == null ? '' : r[colIx[f]]).trim();
+    const rec = { line: hdrAt + n + 2, problems: [], body: {} };
+    rec.title = get('Title');
+    if (!rec.title) rec.problems.push('no component name');
+    COMP_IMPORT_COLS.forEach(([field, label, kind]) => {
+      const raw = get(field);
+      if (!raw) { rec.body[field] = (kind === 'text') ? '' : null; return; }
+      if (kind === 'int') {
+        const v = parseInt(raw, 10);
+        if (isNaN(v)) { rec.problems.push(`${label} "${raw}" is not a whole number`); rec.body[field] = null; }
+        else rec.body[field] = v;
+      } else if (kind === 'choice') {
+        const list = COMP_CHOICES[field] || [];
+        const hit = list.find(v => v.toLowerCase() === raw.toLowerCase());
+        if (hit) rec.body[field] = hit;                 // normalise to SharePoint's casing
+        else { rec.problems.push(`${label} "${raw}" is not an allowed value`); rec.body[field] = null; }
+      } else rec.body[field] = raw;
+    });
+    const num = rec.body.ItemNumber;
+    if (num != null) {
+      const k = String(num);
+      if (seen.has(k)) rec.problems.push(`item no ${k} appears twice in this file`);
+      else if (taken.has(k)) rec.problems.push(`item no ${k} is already on this SCRL`);
+      seen.add(k);
+    }
+    out.push(rec);
+  });
+  return { rows: out, extra };
+}
+
+function onComponentTemplateChosen(input) {
+  const f = input.files && input.files[0];
+  input.value = '';                       // so re-picking the same file fires again
+  if (!f) return;
+  if (!state.selectedSCRL || !state.selectedSCRL.ID) {
+    toast('Save the SCRL first', 'warning');
+    return;
+  }
+  const rd = new FileReader();
+  rd.onerror = () => { _compImport = null; impOut('<div class="note bad"><strong>Could not read that file.</strong></div>'); };
+  rd.onload = () => {
+    let res;
+    try { res = buildComponentImport(rd.result); }
+    catch (e) { _compImport = null; impOut(`<div class="note bad"><strong>Could not read that file:</strong> ${esc(e.message)}</div>`); return; }
+    if (res.error) { _compImport = null; impOut(`<div class="note bad"><strong>${esc(res.error)}</strong></div>`); return; }
+    renderComponentImport(res, f.name);
+  };
+  rd.readAsText(f);
+}
+
+function renderComponentImport(res, filename) {
+  const ok  = res.rows.filter(r => !r.problems.length);
+  const bad = res.rows.filter(r => r.problems.length);
+  _compImport = ok;
+  const head = `<div class="note${bad.length ? ' warn' : ''}" style="margin-bottom:9px">
+    <strong>${esc(filename)}</strong> — ${res.rows.length} row${res.rows.length === 1 ? '' : 's'} read,
+    ${ok.length} ready to add${bad.length ? `, ${bad.length} skipped` : ''}.
+    ${res.extra.length ? `Ignored column${res.extra.length === 1 ? '' : 's'}: ${esc(res.extra.join(', '))}. ` : ''}
+    Nothing is written until you press the button below.</div>`;
+  const rowHtml = r => `<tr>
+      <td class="text-muted">${r.line}</td>
+      <td>${esc(r.body.ItemNumber == null ? '—' : r.body.ItemNumber)}</td>
+      <td>${esc(r.title || '—')}</td>
+      <td class="text-muted">${esc(r.body.SystemArea || '—')}</td>
+      <td class="text-muted">${esc(r.body.AssessmentStatus || '—')}</td>
+      <td>${r.problems.length
+            ? `<span style="color:var(--bad)">${esc(r.problems.join('; '))}</span>`
+            : '<span class="text-muted">ready</span>'}</td>
+    </tr>`;
+  impOut(head + `<div style="overflow-x:auto;max-height:340px;overflow-y:auto">
+      <table class="tbl"><thead><tr>
+        <th>Line</th><th>Item no</th><th>Component</th><th>System area</th>
+        <th>Status</th><th>Check</th></tr></thead>
+      <tbody>${bad.concat(ok).map(rowHtml).join('')}</tbody></table></div>
+    <div style="display:flex;gap:7px;margin-top:10px;align-items:center">
+      <button class="btn btn-primary btn-sm" id="sd-imp-go" ${ok.length ? '' : 'disabled'}
+        onclick="runComponentImport()">Add ${ok.length} component${ok.length === 1 ? '' : 's'}</button>
+      <button class="btn btn-outline btn-sm" onclick="impOut('')">Cancel</button>
+      ${bad.length ? '<span class="text-faint" style="font-size:12px">Skipped rows are listed first — fix them in the file and upload again.</span>' : ''}
+    </div>`);
+}
+
+async function runComponentImport() {
+  const list = _compImport || [];
+  if (!list.length) return;
+  if (!state.selectedSCRL || !state.selectedSCRL.ID) { toast('Save the SCRL first', 'warning'); return; }
+  const btn = document.getElementById('sd-imp-go');
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
+  showLoading(true);
+  const done = [], failed = [];
+  for (const r of list) {
+    const body = Object.assign({}, r.body, {
+      Title: r.title,
+      SCRL_ID_Ref: state.selectedSCRL.ID,
+      SCRL_Name_Ref: state.selectedSCRL.Title,
+    });
+    try { await spPost('SCRL_Components', body); done.push(r); }
+    catch (e) { failed.push({ r, msg: e && e.message ? e.message : String(e) }); }
+  }
+  showLoading(false);
+  _compImport = failed.map(f => f.r);
+  impOut(`<div class="note${failed.length ? ' bad' : ''}">
+      <strong>${done.length} component${done.length === 1 ? '' : 's'} added${failed.length ? `, ${failed.length} failed` : ''}.</strong>
+      ${failed.length ? '<br>' + failed.map(f =>
+        `line ${f.r.line} (${esc(f.r.title)}): ${esc(f.msg)}`).join('<br>') : ''}
+    </div>`);
+  toast(`${done.length} component${done.length === 1 ? '' : 's'} added`,
+        failed.length ? 'warning' : 'success');
+  await loadSCRLComponents();
+}
+
 async function loadSCRLComponents() {
   if (!state.selectedSCRL?.ID) {
     document.getElementById('sd-components-gallery').innerHTML = '<div class="empty-state">Save the SCRL first</div>';
@@ -3940,11 +4202,11 @@ function selectComponent(id) {
   document.getElementById('sd-comp-del').style.display = 'inline-block';
   setVal('sd-comp-num', c.ItemNumber);  setVal('sd-comp-qty', c.Quantity);
   setVal('sd-comp-qtysys', c.QuantitySystem); setVal('sd-comp-name', c.Title);
-  setVal('sd-comp-area', c.SystemArea); setVal('sd-comp-desc', c.Description);
+  setChoice('sd-comp-area', c.SystemArea); setVal('sd-comp-desc', c.Description);
   setVal('sd-comp-materials', c.Materials); setVal('sd-comp-dims', c.KeyDimensions);
   setVal('sd-comp-mass', c.MassKg);     setVal('sd-comp-spec', c.Spec);
   setVal('sd-comp-mfg', c.MfgMethods);  setVal('sd-comp-codes', c.CodesStandards);
-  setVal('sd-comp-status', c.AssessmentStatus); setVal('sd-comp-rag', c.RAG_Status);
+  setChoice('sd-comp-status', c.AssessmentStatus); setChoice('sd-comp-rag', c.RAG_Status);
   setVal('sd-comp-notes', c.ComponentNotes);   setVal('sd-comp-author', c.Author0);
   renderComponentsGallery();
 }
@@ -3955,6 +4217,7 @@ function clearComponentForm() {
   document.getElementById('sd-comp-del').style.display = 'none';
   ['num','qty','qtysys','name','area','desc','materials','dims','mass','spec','mfg','codes','status','rag','notes','author']
     .forEach(k => setVal('sd-comp-' + k, ''));
+  impOut('');
   renderComponentsGallery();
 }
 
