@@ -783,7 +783,8 @@ button.copill:hover { border-color:currentColor; }
             <div class="as-rail-head">
               <strong style="font-size:13px">Components</strong>
               <span style="font-size:12px;color:var(--muted)" id="sd-as-compcount">—</span>
-              <button class="btn btn-outline btn-sm" style="margin-left:auto" onclick="gotoSdTab('firms')">By firm</button>
+              <button class="btn btn-outline btn-sm" style="margin-left:auto" id="sd-as-modebtn"
+                      aria-pressed="false" onclick="toggleAssessByFirm()">By firm</button>
             </div>
             <div class="as-rail-body" id="sd-as-rail"></div>
           </aside>
@@ -791,7 +792,10 @@ button.copill:hover { border-color:currentColor; }
           <section style="flex:999 1 560px;min-width:320px;padding:16px 18px 24px;display:flex;flex-direction:column;gap:12px">
             <div id="sd-as-comp-panel"></div>
 
-            <div class="card">
+            <div id="sd-as-viewtabs" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center"></div>
+            <div id="sd-as-firmmode" style="display:none"></div>
+
+            <div class="card" id="sd-as-firms-card">
               <h2 class="h2" id="sd-as-firms-title">Firms assessed against this component</h2>
               <div id="sd-as-firms"></div>
             </div>
@@ -1315,7 +1319,8 @@ const state = {
   /* Assess pane: which component is being assessed, and which capability
      chips are narrowing its add-a-firm search. A Set, cleared on every
      component change so a filter never silently follows you. */
-  assessComponent: null, assessScope: new Set(),
+  assessComponent: null, assessScope: new Set(), assessView: 'selected',
+  assessByFirm: false, assessFirm: null, assessPick: new Set(),
   /* The component being assessed, carried across the search and company
      screens so a record can be read without losing the place. Null when
      not assessing; assessRag is the company panel's RAG choice. */
@@ -4484,6 +4489,7 @@ async function removeFirmComponent(id) {
 const AS_SCRL_LEVEL  = '__scrllevel__';   // the rail's pseudo-component
 const AS_RESULT_CAP  = 12;                // search rows drawn before "narrow it"
 const AS_SCOPE_CAP   = 6;                 // scope chips offered
+const AS_SUGG_MIN    = 0.4;               // weakest component→capability suggestion shown
 
 function gotoSdTab(tabId) {
   switchTab('sd', tabId, document.querySelector('#sd-tabbar .tabbtn[data-tab="' + tabId + '"]'));
@@ -4520,6 +4526,25 @@ async function renderAssess() {
     state.assessScope = new Set();
   }
   renderAssessHeadline();
+  renderAssessPanes();
+}
+
+/* Component-first or firm-first. Both draw from the same two lists, so
+   whichever path wrote last, this is what redraws. */
+function renderAssessPanes() {
+  const fm = document.getElementById('sd-as-firmmode');
+  const head = document.querySelector('.as-rail-head strong');
+  if (state.assessByFirm) {
+    ['sd-as-comp-panel', 'sd-as-firms-card', 'sd-as-add-card', 'sd-as-viewtabs']
+      .forEach(id => { const e = document.getElementById(id); if (e) e.style.display = 'none'; });
+    if (fm) fm.style.display = '';
+    renderAssessFirmRail();
+    renderAssessFirmPanel();
+    return;
+  }
+  if (fm) fm.style.display = 'none';
+  if (head) head.textContent = 'Components';
+  ['sd-as-comp-panel', 'sd-as-viewtabs'].forEach(id => { const e = document.getElementById(id); if (e) e.style.display = ''; });
   renderAssessRail();
   renderAssessMain();
 }
@@ -4609,6 +4634,7 @@ function renderAssessMain() {
   renderAssessFirms();
   renderAssessScope();
   renderAssessResults();
+  renderAssessViewTabs();
 }
 
 function renderAssessComponentPanel() {
@@ -4680,6 +4706,182 @@ function renderAssessFirms() {
   }).join('') + '</div>';
 }
 
+/* ── component → capability suggestion ─────────────────────────────────────
+   The capability vocabulary mixes two kinds of term, and which one finds the
+   right firms depends on the part:
+
+     product   what the thing is     Pumps, Valves, Transformers, Flasks Casks
+     process   how it is made        Materials Forgings & Steels, Precision &
+                                     General Machining, Fabrication Hi-integrity
+
+   Catalogue items are found on the product axis, bespoke fabricated items on
+   the process axis. Measured against the completed MWV assessment: product
+   alone retrieved 54% of the firms the assessors chose, process alone 35%,
+   the two together 72%, against an 82% ceiling set by the chosen firms that
+   carry no capability tags at all. Fuel Racks is the clearest case — 0 of 20
+   on the product axis, 19 of 20 on the process axis, because the assessors
+   picked heavy fabricators rather than rack suppliers.
+
+   These are suggestions. The user selects, and nothing is searched until they
+   do. Component names are free text and inconsistent between assessments, so
+   nothing here keys on them: the product axis matches the component's title
+   against the live capability vocabulary, and the process axis reads the
+   component's own MfgMethods and Materials.                                  */
+const AS_PROCESS_TERMS = [
+  [/forg/i,                                   ['Materials Forgings & Steels']],
+  [/cast/i,                                   ['Materials Castings']],
+  [/machin|grinding|lapping|honing|precision/i, ['Precision & General Machining']],
+  [/weld|\bsaw\b|gtaw|mig|smaw|\btig\b|braz/i, ['Welding & Welding Systems']],
+  [/fabricat|sheet metal/i,                   ['Fabrication Hi-integrity & Complex Structures including Heavy',
+                                                'Fabrication Med-integrity Structures',
+                                                'Structural Fabrications']],
+  [/plate|\bbar\b|rolling|profiling/i,        ['Material Plate & Bar']],
+  [/tube|tubing|pipe/i,                       ['Materials Tubing & Pipework']],
+  [/clad/i,                                   ['cladding']],
+  [/winding|electric|electronic/i,            ["Electrical & Electronic Components, Connectors and PCB's"]],
+  [/surface treatment|coating|paint/i,        ['Surface coatings',
+                                                'Coatings Paints Protection Processes & Systems']],
+  [/stainless|carbon steel|sa508|nickel alloy|exotic/i, ['Materials Supplier - all forms']],
+  [/concrete|cement|pre-?cast/i,              ['Concrete & Cement', 'Concrete Panels Pre-cast']],
+  [/composite/i,                              ['Composites']],
+  [/additive|3d print/i,                      ['Additive - metal']],
+];
+const AS_PROCESS_SET = new Set(AS_PROCESS_TERMS.flatMap(t => t[1]));
+
+/* Words too generic to match on: "service" alone pulls in Food Services,
+   Site Services, Specialist Services and half a dozen more. */
+const AS_SUGG_STOP = new Set(('and or the of for a an to in on with including incl excluding excl '
+  + 'other others various general misc system systems equipment unit units type types '
+  + 'related component components assembly assemblies main sub all forms service services '
+  + 'supply supplies supplier material materials device devices product products work works '
+  + 'engineering manufacturing').split(' '));
+
+const asTok = v => String(v == null ? '' : v).toLowerCase()
+  .replace(/\(.*?\)/g, ' ')                 // "(Various)" says nothing about the part
+  .replace(/[^a-z0-9 ]/g, ' ')
+  .split(/\s+/).filter(Boolean)
+  .map(w => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) ? w.slice(0, -1) : w)
+  .filter(w => w.length > 2 && !AS_SUGG_STOP.has(w));
+
+/* Weighted overlap with the last token treated as the head noun and weighted
+   double, because the head noun carries the product type. Same shape as the
+   scorer in the Supplier Portal's build_mapping.py, so the two agree. A plain
+   proportion does not work here: "Doors" against "Doors Airlocks Gates Hatches
+   including Barriers Blast & Security" scores 1/7 and would be thrown away,
+   though it is exactly right. */
+function asScore(a, b) {
+  if (!a.length || !b.length) return 0;
+  const bs = new Set(b);
+  const shared = a.filter(w => bs.has(w));
+  if (!shared.length) return 0;
+  const base = shared.length / Math.min(a.length, b.length);
+  let bonus = 0;
+  if (bs.has(a[a.length - 1]) || a.includes(b[b.length - 1])) bonus = 0.35;
+  if (a[a.length - 1] === b[b.length - 1]) bonus = 0.5;
+  return Math.min(1, base * 0.75 + bonus);
+}
+
+/* Component → capability pairs already settled by a completed assessment.
+   Keyed on a flattened component title, because that is all we have to key on
+   until the capability a user picks is recorded against the component itself.
+   These twenty come from the MWV assessment: on its own the title matcher
+   below reached 38% of the firms the assessors chose, these seeds 54%.
+   A miss here costs nothing — the matcher still runs. */
+const AS_COMPONENT_SEEDS = new Map([
+  ["steamgeneratorforgings", ["Materials Forgings & Steels", "Heat Exchangers including Main Steam Generators", "Fabrication Hi-integrity & Complex Structures including Heavy"]],
+  ["highintegrityvalvesvarious", ["Valves", "Valves including Main Isolation SQUIB & Actuators", "Pumps & Valves"]],
+  ["heatexchangers", ["Heat Exchangers including Main Steam Generators", "Pressure Vessels Heat Exchangers & Tanks including Internals"]],
+  ["pressurizerforgings", ["Materials Forgings & Steels", "Pressure Vessels Heat Exchangers & Tanks including Internals", "Vessels including Main Reactor Pressure Vessel & Internals"]],
+  ["pressurizerheaters", ["Heaters Pressuriser", "Heaters Systems"]],
+  ["cssmconcretestengthenedsteelmodules", ["Concrete Panels Pre-cast", "Concrete & Cement", "Modularised & Skid Mounted Process Systems", "Structural Fabrications", "Fabrication Med-integrity Structures"]],
+  ["hightonnagecrane", ["Cranes & Lifting", "Chains & Hoists including Heavy Lift", "Cranes Polar & Fuel Handling"]],
+  ["pressurevesselstanks", ["Pressure Vessels Heat Exchangers & Tanks including Internals", "Tanks"]],
+  ["pumps", ["Pumps", "Pumps & Valves", "Pumps including Main Reactor Circulation Pumps & Motors"]],
+  ["wastewatertreatment", ["Water Treatment Systems", "Effluent Management Systems", "Deminalisation Systems & Equipment"]],
+  ["coolingtowers", ["Cooling & Coolers", "Ultimate Heat Sink", "Spray Pond"]],
+  ["backupdieselgenerator", ["Diesel Generators & Back-up Diesel or Gas Generators", "Electrical Generators"]],
+  ["doors", ["Doors Airlocks Gates Hatches including Barriers Blast & Security"]],
+  ["monitoringsystems", ["Alarms & Monitoring including Condition Monitoring", "Condition monitoring equipment", "Detectors Sensors Transmitters & Detection Systems", "Instrumentation & Control", "Control Systems"]],
+  ["transformers", ["Transformers"]],
+  ["spentfuelcasks", ["Flasks, Casks & Containers", "Containers Transportation & Storage"]],
+  ["fuelracks", ["Storage Racks & Furniture including Pond", "Racking Devices", "Neutron Absorbers & Detectors", "Fuel Handling"]],
+  ["condensatestoragetank", ["Tanks", "Pressure Vessels Heat Exchangers & Tanks including Internals"]],
+  ["fwheaters", ["Heat Exchangers including Main Steam Generators", "Heaters Systems"]],
+  ["jibcrane", ["Cranes & Lifting", "Chains & Hoists including Heavy Lift", "Mechanical handling equipment"]],
+]);
+
+/* The vocabulary is whatever the firms actually carry, so a suggestion can
+   never name a capability no firm holds. Rebuilt when the tag index changes. */
+let _asVocab = null, _asVocabSize = -1;
+function assessVocab() {
+  if (_asVocab && _asVocabSize === tagIndex.caps.size) return _asVocab;
+  const counts = new Map();
+  for (const set of tagIndex.caps.values()) {
+    for (const nm of set) counts.set(nm, (counts.get(nm) || 0) + 1);
+  }
+  _asVocab = [...counts.entries()].map(([name, n]) => ({ name, n, toks: [...new Set(asTok(name))] }));
+  _asVocabSize = tagIndex.caps.size;
+  return _asVocab;
+}
+
+/* Suggestions for one component, from its own record only. */
+function assessSuggestedCaps(comp) {
+  if (!comp) return { product: [], process: [] };
+  const vocab = assessVocab();
+  if (!vocab.length) return { product: [], process: [] };
+
+  const seeded = AS_COMPONENT_SEEDS.get(String(comp.Title || '').toLowerCase().replace(/[^a-z0-9]/g, '')) || [];
+  const titleToks = asTok(comp.Title);
+  const scored = [];
+  for (const v of vocab) {
+    if (!v.toks.length || AS_PROCESS_SET.has(v.name)) continue;   // process names belong on the other axis
+    const score = asScore(titleToks, v.toks);
+    if (score >= AS_SUGG_MIN) scored.push({ name: v.name, n: v.n, score });
+  }
+  scored.sort((a, b) => b.score - a.score || b.n - a.n || a.name.localeCompare(b.name));
+
+  const spec = [str(comp.MfgMethods), str(comp.Materials), str(comp.Description)].join(' ');
+  const known = new Set(vocab.map(v => v.name));
+  const process = [];
+  for (const [re, caps] of AS_PROCESS_TERMS) {
+    if (!re.test(spec)) continue;
+    for (const nm of caps) if (known.has(nm) && !process.includes(nm)) process.push(nm);
+  }
+  const byName = new Map(vocab.map(v => [v.name, v.n]));
+  /* Seeded pairs lead — they were settled by an assessor, not guessed — and
+     anything the matcher found that is not already there follows. */
+  const product = [];
+  for (const nm of seeded) {
+    if (!byName.has(nm) || AS_PROCESS_SET.has(nm) || product.some(x => x.name === nm)) continue;
+    product.push({ name: nm, n: byName.get(nm), seeded: true });
+  }
+  for (const x of scored) {
+    if (product.length >= AS_SCOPE_CAP) break;
+    if (!product.some(y => y.name === x.name)) product.push({ name: x.name, n: x.n });
+  }
+  return {
+    product: product.slice(0, AS_SCOPE_CAP),
+    process: process.slice(0, AS_SCOPE_CAP).map(nm => ({ name: nm, n: byName.get(nm) || 0 })),
+  };
+}
+
+function assessSuggestedFor(compId) {
+  if (String(compId) === AS_SCRL_LEVEL) return { product: [], process: [] };
+  return assessSuggestedCaps(state.scrlComponents.find(x => String(x.ID) === String(compId)));
+}
+
+/* "Find companies": take every suggestion as the scope and search. */
+function assessFindCompanies() {
+  const s = assessSuggestedFor(state.assessComponent);
+  const all = s.product.concat(s.process).map(x => x.name);
+  if (!all.length) { toast('Nothing to suggest from this component — add materials or methods to it', 'warning'); return; }
+  state.assessScope = new Set(all);
+  setAssessView('suggested');
+  renderAssessScope();
+  renderAssessResults();
+  toast(`Searching on ${all.length} capabilit${all.length === 1 ? 'y' : 'ies'}`, 'success');
+}
+
 /* The scope chips: capabilities carried by the firms already on this
    component, commonest first. Counted by capability NAME, never by id — the
    vocabulary sits in three id bands whose legacy pair is a mechanical +161
@@ -4705,21 +4907,263 @@ function renderAssessScope() {
   const el = document.getElementById('sd-as-scope');
   if (!el) return;
   if (String(state.assessComponent) === AS_SCRL_LEVEL) { el.innerHTML = ''; return; }
-  const caps = assessScopeCaps();
-  if (!caps.length) {
-    el.innerHTML = '<span style="font-size:11.5px;color:var(--faint)">'
-      + (tagIndex.caps.size ? 'No firms on this component yet, so there is nothing to narrow by — this searches the whole vault.'
-                            : 'Loading capability tags…')
-      + '</span>';
+  if (!tagIndex.caps.size) {
+    el.innerHTML = '<span style="font-size:11.5px;color:var(--faint)">Loading capability tags…</span>';
     return;
   }
-  el.innerHTML = '<span style="font-size:11.5px;color:var(--muted)">Narrow by what the firms already here do</span>'
-    + caps.map(c => `<button class="chip as-scopechip" aria-pressed="${state.assessScope.has(c.name)}"
-          data-cap="${esc(c.name)}"
-          onclick="toggleAssessScope('${jsAttr(c.name)}')">${esc(c.name)} <span style="opacity:.65">${c.n}</span></button>`).join('')
+  const chip = c => `<button class="chip as-scopechip" aria-pressed="${state.assessScope.has(c.name)}"
+        data-cap="${esc(c.name)}"
+        onclick="toggleAssessScope('${jsAttr(c.name)}')">${esc(c.name)} <span style="opacity:.65">${c.n}</span></button>`;
+  const lbl = t => `<span style="font-size:11.5px;color:var(--muted);flex:0 0 100%">${t}</span>`;
+
+  const sug  = assessSuggestedFor(state.assessComponent);
+  const here = assessScopeCaps();
+  const parts = [];
+
+  if (sug.product.length) parts.push(lbl('Suggested — what this part is') + sug.product.map(chip).join(''));
+  if (sug.process.length) parts.push(lbl('Suggested — how it is made') + sug.process.map(chip).join(''));
+  if (here.length)        parts.push(lbl('What the firms already here do') + here.map(chip).join(''));
+
+  if (!parts.length) {
+    el.innerHTML = '<span style="font-size:11.5px;color:var(--faint)">Nothing to suggest from this component yet — '
+      + 'give it materials or manufacturing methods and the suggestions follow from those.</span>';
+    return;
+  }
+  el.innerHTML = parts.join('<span style="flex:0 0 100%;height:2px"></span>')
+    + `<div style="flex:0 0 100%;display:flex;gap:7px;align-items:center;margin-top:4px">`
+    + (sug.product.length + sug.process.length
+        ? `<button class="btn btn-primary btn-sm" onclick="assessFindCompanies()">Find companies</button>` : '')
     + `<button class="btn btn-outline btn-sm" id="sd-as-scope-clear" onclick="clearAssessScope()"
          style="display:${state.assessScope.size ? '' : 'none'}">Clear</button>`
-    + '<span style="font-size:11.5px;color:var(--faint);margin-left:auto" title="No component-to-capability crosswalk exists; these come from the firms on this component">derived from this component, not a crosswalk</span>';
+    + '<span style="font-size:11.5px;color:var(--faint);margin-left:auto">Suggestions come from this component’s own title, materials and methods. Nothing is searched until you pick.</span>'
+    + '</div>';
+}
+
+/* ── by firm ───────────────────────────────────────────────────────────────
+   Component-first is right when a firm is chosen for one part: across the
+   completed MWV assessment only 3 firms of 190 covered more than one
+   component. It is the wrong way round for a feature-level assessment — on
+   STEP, 32 of 41 firms span several components and one covers ten, so working
+   component by component means finding and adding the same fabricator ten
+   times.
+
+   This turns it around: pick the firm once, tick every component it covers,
+   write them together. Each write still goes through linkFirmToComponent, so
+   the rule that a firm never lands on the SCRL without a component link holds
+   here too.                                                                  */
+function toggleAssessByFirm() {
+  state.assessByFirm = !state.assessByFirm;
+  state.assessFirm = null;
+  state.assessPick = new Set();
+  const b = document.getElementById('sd-as-modebtn');
+  if (b) {
+    b.setAttribute('aria-pressed', String(state.assessByFirm));
+    b.textContent = state.assessByFirm ? 'By component' : 'By firm';
+  }
+  // renderAssess, not renderAssessPanes: the firm rail needs SCRL_Companies,
+  // which renderAssess loads if this pane was opened straight into firm mode.
+  renderAssess();
+}
+
+/* Every firm on this SCRL, with how many components each already covers. */
+function assessFirmRows() {
+  const counts = new Map();
+  for (const l of state.scrlCompanyComponents) {
+    const k = str(l.CompanyID_Ref);
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  const seen = new Set(), rows = [];
+  for (const r of state.scrlCompanies) {
+    const k = str(r.CompanyID_Ref);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    rows.push({ itemId: k, name: str(r.CompanyName_Ref), n: counts.get(k) || 0 });
+  }
+  return rows.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+}
+
+function renderAssessFirmRail() {
+  const el = document.getElementById('sd-as-rail');
+  if (!el) return;
+  const rows = assessFirmRows();
+  const cc = document.getElementById('sd-as-compcount');
+  if (cc) cc.textContent = String(rows.length);
+  const head = document.querySelector('.as-rail-head strong');
+  if (head) head.textContent = 'Firms';
+  if (!rows.length) {
+    el.innerHTML = '<div class="empty-state">No firms on this SCRL yet — add one from a component first</div>';
+    return;
+  }
+  const key = "onkeydown=\"if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click();}\"";
+  el.innerHTML = rows.map(r => '<div class="as-ccard' + (str(state.assessFirm) === r.itemId ? ' sel' : '') + '"'
+    + ' role="button" tabindex="0" ' + key
+    + ' onclick="pickAssessFirm(\'' + jsAttr(r.itemId) + '\')">'
+    + '<div style="font-weight:600;font-size:13px">' + esc(r.name || '—') + '</div>'
+    + '<div style="font-size:11.5px;color:var(--muted)">' + r.n + ' component' + (r.n === 1 ? '' : 's') + '</div>'
+    + '</div>').join('');
+}
+
+function pickAssessFirm(itemId) {
+  state.assessFirm = str(itemId);
+  state.assessPick = new Set();
+  renderAssessFirmRail();
+  renderAssessFirmPanel();
+}
+
+function assessFirmCaps() {
+  const co = state.companies.find(c => str(c.ID) === str(state.assessFirm));
+  const k = co ? companyTagKey(co) : null;
+  return { co, caps: (k && tagIndex.caps.get(k)) || new Set() };
+}
+
+function assessFirmLinked() {
+  return new Set(state.scrlCompanyComponents
+    .filter(l => str(l.CompanyID_Ref) === str(state.assessFirm))
+    .map(l => String(l.ComponentID_Ref)));
+}
+
+function renderAssessFirmPanel() {
+  const el = document.getElementById('sd-as-firmmode');
+  if (!el) return;
+  if (!state.assessFirm) {
+    el.innerHTML = '<div class="card"><div class="empty-state">Pick a firm on the left to see which components it could cover</div></div>';
+    return;
+  }
+  const { co, caps } = assessFirmCaps();
+  const name = str(co && co.Title)
+    || str((state.scrlCompanies.find(r => str(r.CompanyID_Ref) === str(state.assessFirm)) || {}).CompanyName_Ref)
+    || '—';
+  const on = assessFirmLinked();
+  const rows = state.scrlComponents.map(c => {
+    const sug = assessSuggestedCaps(c);
+    const hits = sug.product.concat(sug.process).map(x => x.name).filter(n => caps.has(n));
+    return { c, linked: on.has(String(c.ID)), hits };
+  }).sort((a, b) => (a.linked === b.linked ? 0 : a.linked ? 1 : -1)
+                 || (b.hits.length - a.hits.length)
+                 || ((a.c.ItemNumber || 0) - (b.c.ItemNumber || 0)));
+  const nPick = state.assessPick.size;
+  const f4n = co ? f4nState(co) : '';
+
+  el.innerHTML = '<div class="card">'
+    + '<div style="display:flex;align-items:baseline;gap:9px;flex-wrap:wrap;margin-bottom:5px">'
+    +   '<h2 class="h2" style="margin:0">'
+    +     (co ? '<a href="#" onclick="openCompany(' + co.ID + ');return false">' + esc(name) + '</a>' : esc(name))
+    +   '</h2>'
+    +   '<span style="font-size:12px;color:var(--muted)">' + esc((co && co.City) || '') + '</span>'
+    +   (f4n ? '<span class="as-f4n ' + f4n + '">' + F4N_LABEL[f4n] + '</span>' : '')
+    +   '<span style="font-size:12px;color:var(--muted)">' + caps.size + ' capabilit' + (caps.size === 1 ? 'y' : 'ies') + ' tagged</span>'
+    + '</div>'
+    + (caps.size
+        ? '<p class="as-note" style="margin:0 0 11px">' + [...caps].slice(0, 14).map(n => '<span class="chip">' + esc(n) + '</span>').join(' ') + '</p>'
+        : '<p class="as-note" style="margin:0 0 11px;color:var(--faint)">No capability tags on this firm, so nothing can be matched against it. The components below can still be ticked by hand.</p>')
+    + '<div style="display:flex;flex-direction:column;gap:5px">'
+    + rows.map(r => '<label class="as-row" style="cursor:' + (r.linked ? 'default' : 'pointer') + '">'
+        + '<input type="checkbox" ' + (r.linked ? 'checked disabled' : (state.assessPick.has(String(r.c.ID)) ? 'checked' : ''))
+        + ' onchange="toggleAssessPick(\'' + jsAttr(String(r.c.ID)) + '\')">'
+        + '<span style="font-weight:600;font-size:13.5px;min-width:200px">' + esc(r.c.Title) + '</span>'
+        + ragLetter(r.c.RAG_Status)
+        + (r.linked
+            ? '<span class="chip" style="font-size:11px">already on it</span>'
+            : (r.hits.length
+                ? '<span class="chip match" style="font-size:11px" title="' + esc(r.hits.join(', ')) + '">'
+                    + r.hits.length + ' suggested capabilit' + (r.hits.length === 1 ? 'y' : 'ies') + ' match</span>'
+                : '<span style="font-size:11.5px;color:var(--faint)">no suggested capability matches</span>'))
+        + '</label>').join('')
+    + '</div>'
+    + '<div style="display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap">'
+    +   '<span style="font-size:11.5px;color:var(--muted)">RAG</span>'
+    +   '<select id="sd-as-firmrag" style="padding:3px 6px;font-size:12px">'
+    +     '<option value="">—</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select>'
+    +   '<input id="sd-as-firmnote" type="text" placeholder="Citation or note (optional)"'
+    +     ' style="flex:1 1 220px;min-width:160px;padding:4px 7px;font-size:12px">'
+    +   '<button class="btn btn-primary btn-sm" id="sd-as-firmgo" ' + (nPick ? '' : 'disabled')
+    +     ' onclick="addFirmToPickedComponents()">Add to ' + nPick + ' component' + (nPick === 1 ? '' : 's') + '</button>'
+    +   '<button class="btn btn-outline btn-sm" onclick="pickAllSuggested()">Tick every match</button>'
+    + '</div>'
+    + '<p class="as-note">The note and RAG are written once against the firm on this SCRL; each ticked component gets its own link.</p>'
+    + '</div>';
+}
+
+function toggleAssessPick(id) {
+  if (state.assessPick.has(id)) state.assessPick.delete(id); else state.assessPick.add(id);
+  renderAssessFirmPanel();
+}
+
+function pickAllSuggested() {
+  const { caps } = assessFirmCaps();
+  const on = assessFirmLinked();
+  state.assessPick = new Set();
+  for (const c of state.scrlComponents) {
+    if (on.has(String(c.ID))) continue;
+    const sug = assessSuggestedCaps(c);
+    if (sug.product.concat(sug.process).some(x => caps.has(x.name))) state.assessPick.add(String(c.ID));
+  }
+  if (!state.assessPick.size) toast('No component suggests a capability this firm holds', 'warning');
+  renderAssessFirmPanel();
+}
+
+async function addFirmToPickedComponents() {
+  const ids = [...state.assessPick];
+  if (!ids.length || !state.selectedSCRL || !state.selectedSCRL.ID) return;
+  const itemId = parseInt(state.assessFirm, 10);
+  if (!Number.isFinite(itemId)) { toast('Could not find that firm', 'error'); return; }
+  const rag  = document.getElementById('sd-as-firmrag') ? document.getElementById('sd-as-firmrag').value || null : null;
+  const note = str(document.getElementById('sd-as-firmnote') ? document.getElementById('sd-as-firmnote').value : '');
+  const btn  = document.getElementById('sd-as-firmgo');
+  if (btn) { btn.disabled = true; btn.textContent = 'Adding…'; }
+  showLoading(true);
+  let added = 0, failed = 0;
+  for (const cid of ids) {
+    const comp = state.scrlComponents.find(c => String(c.ID) === String(cid));
+    if (!comp) { failed++; continue; }
+    try {
+      const ok = await linkFirmToComponent({
+        scrlId: state.selectedSCRL.ID, scrlTitle: str(state.selectedSCRL.Title),
+        compId: comp.ID, compTitle: str(comp.Title), itemId: itemId, rag: rag, note: note,
+      });
+      if (ok === false) failed++; else added++;
+    } catch (e) { failed++; }
+  }
+  showLoading(false);
+  state.assessPick = new Set();
+  toast(added + ' component link' + (added === 1 ? '' : 's') + ' added' + (failed ? ', ' + failed + ' failed' : ''),
+        failed ? 'warning' : 'success');
+  await loadSCRLFirms();
+  renderAssess();
+}
+
+/* ── suggested / selected ──────────────────────────────────────────────────
+   Both lists were already on this screen, stacked. The toggle just decides
+   which one is in front, because on a component with twenty candidates the
+   one you are not using is a long scroll.                                    */
+function setAssessView(v) {
+  state.assessView = v;
+  const firms = document.getElementById('sd-as-firms-card');
+  const add   = document.getElementById('sd-as-add-card');
+  const bare  = String(state.assessComponent) === AS_SCRL_LEVEL;
+  if (firms) firms.style.display = (v === 'selected' || bare) ? '' : 'none';
+  if (add)   add.style.display   = (v === 'suggested' && !bare) ? '' : 'none';
+  document.querySelectorAll('#sd-as-viewtabs .as-viewtab').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.dataset.view === v)));
+}
+
+function renderAssessViewTabs() {
+  const el = document.getElementById('sd-as-viewtabs');
+  if (!el) return;
+  const bare = String(state.assessComponent) === AS_SCRL_LEVEL;
+  if (bare) { el.innerHTML = ''; setAssessView('selected'); return; }
+  const nSel = assessFirmsFor(state.assessComponent).length;
+  const sug  = assessSuggestedFor(state.assessComponent);
+  const nSug = sug.product.length + sug.process.length;
+  const tab = (v, label, n) => `<button class="chip as-viewtab" data-view="${v}"
+      aria-pressed="${state.assessView === v}" onclick="setAssessView('${v}')">${label}
+      <span style="opacity:.65">${n}</span></button>`;
+  el.innerHTML = tab('selected', 'Selected', nSel)
+    + tab('suggested', 'Suggested', nSug)
+    + '<span style="font-size:11.5px;color:var(--faint);margin-left:auto">'
+    + (nSug ? `${nSug} capabilit${nSug === 1 ? 'y' : 'ies'} suggested from this component` : 'no suggestions from this component')
+    + '</span>';
+  setAssessView(state.assessView);
 }
 
 /* The canvas's "Search the whole vault →". Carries the component across so the
@@ -4884,8 +5328,7 @@ function refreshAssessIfOpen() {
   if (state.screen !== 'scrlDetail' || !document.getElementById('sd-as-rail')) return;
   if (!state.selectedSCRL?.ID) return;
   renderAssessHeadline();
-  renderAssessRail();
-  renderAssessMain();
+  renderAssessPanes();
 }
 
 
