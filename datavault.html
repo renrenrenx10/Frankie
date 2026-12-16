@@ -4070,15 +4070,29 @@ async function previewDeleteScrl() {
       spGetAll('SCRL_Companies', 'ID,field_4', `field_1 eq ${id}`),
       spGetAll('SCRL_Company_Components', 'ID,CompanyName_Ref,ComponentName_Ref', `SCRL_ID_Ref eq ${id}`),
     ]);
-    /* SourceRef is a text column and startswith() is not dependable across
-       SharePoint configurations, so the assessed rows are fetched and matched
-       here. There are few of them — only what this feature has written. */
+    /* Neither half of this match can be done by SharePoint.
+
+       SourceRef is a text column and startswith() is not dependable across
+       SharePoint configurations. Source could be filtered on in principle,
+       but it is not an indexed column and Company_Capabilities passed the
+       5,000-row list view threshold during December 2026, so `Source eq
+       'Assessed'` now returns SPQueryThrottledException and a 500 — it took
+       the whole preview down. CompanyID_Ref on the same list is indexed,
+       which is why the per-company tag load elsewhere still works.
+
+       So both lists are pulled in full, four columns each, paged by
+       spGetAll, and matched here. That is roughly 13,000 rows and a few
+       seconds. Deleting a SCRL is rare and has to be right: narrowing the
+       fetch to the firms currently on the SCRL would be far quicker but
+       would miss a tag on any firm since unlinked from it, leaving a false
+       Assessed claim on that company. Indexing Source in list settings
+       would let the filter come back; this code does not depend on it. */
     const prefix = `SCRL ${id} ·`;
     const [capRows, comRows] = await Promise.all([
-      spGetAll('Company_Capabilities', 'ID,CompanyName_Ref,CapabilityName_Ref,SourceRef', `Source eq 'Assessed'`),
-      spGetAll('Company_Commodities',  'ID,CompanyName_Ref,CommodityName_Ref,SourceRef',  `Source eq 'Assessed'`),
+      spGetAll('Company_Capabilities', 'ID,CompanyName_Ref,CapabilityName_Ref,SourceRef,Source'),
+      spGetAll('Company_Commodities',  'ID,CompanyName_Ref,CommodityName_Ref,SourceRef,Source'),
     ]);
-    const mine = r => str(r.SourceRef).startsWith(prefix);
+    const mine = r => str(r.Source) === 'Assessed' && str(r.SourceRef).startsWith(prefix);
     const caps = capRows.filter(mine);
     const coms = comRows.filter(mine);
 
