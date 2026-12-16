@@ -114,6 +114,13 @@ main { flex:1; min-width:0; overflow-y:auto; }
 
 /* ─── tabs ─────────────────────────────────────────────────────────────── */
 .tabbar { display:flex; flex-wrap:wrap; gap:2px; border-bottom:1px solid var(--line); margin-bottom:14px; }
+.ctabs { display:flex; flex-wrap:wrap; margin:13px -24px -14px; padding:0 24px;
+         border-top:1px solid rgba(255,255,255,.08); }
+.ctab { background:none; border:none; border-bottom:3px solid transparent; color:#8fb6d4;
+        font:inherit; font-size:13.5px; font-weight:600; padding:10px 3px 9px; margin-right:24px; cursor:pointer; }
+.ctab:hover { color:#cfe3f2; }
+.ctab[aria-selected="true"] { color:#fff; border-bottom-color:var(--accent); }
+.ctab:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .tabbtn { background:none; border:none; border-bottom:2px solid transparent; padding:8px 13px;
           font-size:12.5px; font-weight:600; color:var(--muted); cursor:pointer; }
 .tabbtn:hover { color:var(--brand); }
@@ -488,7 +495,10 @@ button.copill:hover { border-color:currentColor; }
           <h1 id="c-title">&mdash;</h1>
           <div class="sub" id="c-subtitle">&mdash;</div>
         </div>
-        <div style="flex:0 0 auto;display:flex;flex-wrap:wrap;gap:7px" id="c-headpills"></div>
+        <div style="flex:0 0 auto;display:flex;flex-wrap:wrap;gap:7px">
+          <span id="c-scrlpill" class="headpill" style="display:none;background:#cfeaf6;color:#0b4f6c"></span>
+          <div id="c-headpills" style="display:flex;flex-wrap:wrap;gap:7px"></div>
+        </div>
         <input type="hidden" id="c-updatedby">
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:13px">
@@ -498,220 +508,242 @@ button.copill:hover { border-color:currentColor; }
         <button class="btn btn-outline btn-sm" style="color:#c6d9e8;border-color:#3d5a76;padding:7px 14px;font-size:12.5px" onclick="focusAddToScrl()">Add to a SCRL</button>
         <button class="btn btn-outline btn-sm" style="color:#c6d9e8;border-color:#3d5a76;padding:7px 14px;font-size:12.5px" onclick="openInRolodex()">Rolodex</button>
       </div>
+      <div class="ctabs" role="tablist" aria-label="Company record sections">
+        <button class="ctab" role="tab" id="c-tab-record" aria-selected="true"  aria-controls="c-pane-record" onclick="showCompanyTab('record')">Record</button>
+        <button class="ctab" role="tab" id="c-tab-scrl"   aria-selected="false" aria-controls="c-pane-scrl"   onclick="showCompanyTab('scrl')">SCRLs</button>
+        <button class="ctab" role="tab" id="c-tab-ref"    aria-selected="false" aria-controls="c-pane-ref"    onclick="showCompanyTab('ref')">Reference &amp; history</button>
+      </div>
     </div>
 
     <div class="ab" id="c-assessband" style="display:none"></div>
 
-    <div style="display:flex;flex-wrap:wrap;gap:16px;padding:16px 24px 32px;align-items:flex-start">
+      <div class="cpanes" style="padding:16px 24px 32px">
+      <div id="c-pane-record" class="cpane" style="display:flex;flex-wrap:wrap;gap:16px;width:100%;align-items:flex-start">
+        <main style="flex:999 1 560px;min-width:300px;display:flex;flex-direction:column;gap:13px">
 
-      <main style="flex:999 1 560px;min-width:300px;display:flex;flex-direction:column;gap:13px">
+          <section class="card fieldv">
+            <h2 class="h2">Core</h2>
+            <div class="g3">
+              <div><div class="k"><label for="c-name">Company name</label></div><input type="text" id="c-name" placeholder="Not recorded"></div>
+              <div id="c-newguard" style="display:none;grid-column:1/-1"></div>
+              <div id="c-postsave" style="grid-column:1/-1"></div>
+              <div><div class="k"><label for="c-city">City</label></div><input type="text" id="c-city" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-county">County</label></div><input type="text" id="c-county" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-postcode">Postcode</label></div><input type="text" id="c-postcode" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-website">Website</label></div><input type="text" id="c-website" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-email">Email</label></div><input type="email" id="c-email" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-regno">CH number</label></div><input type="text" id="c-regno" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-regional">Regional SCC</label></div><input type="text" id="c-regional" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-maincommodity">Main commodity group</label></div><input type="text" id="c-maincommodity" placeholder="Not recorded"></div>
+            </div>
+            <div style="margin-top:13px"><div class="k"><label for="c-quickdesc">Quick description</label></div>
+              <textarea id="c-quickdesc" rows="3" placeholder="Not recorded — their market offering and capability, in a sentence or two."></textarea></div>
+            <div style="margin-top:11px"><div class="k"><label for="c-other-addr">Other addresses</label></div>
+              <textarea id="c-other-addr" rows="2" placeholder="Not recorded"></textarea></div>
+          </section>
 
-        <section class="card fieldv">
-          <h2 class="h2">Core</h2>
-          <div class="g3">
-            <div><div class="k"><label for="c-name">Company name</label></div><input type="text" id="c-name" placeholder="Not recorded"></div>
-            <div id="c-newguard" style="display:none;grid-column:1/-1"></div>
-            <div id="c-postsave" style="grid-column:1/-1"></div>
-            <div><div class="k"><label for="c-city">City</label></div><input type="text" id="c-city" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-county">County</label></div><input type="text" id="c-county" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-postcode">Postcode</label></div><input type="text" id="c-postcode" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-website">Website</label></div><input type="text" id="c-website" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-email">Email</label></div><input type="email" id="c-email" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-regno">CH number</label></div><input type="text" id="c-regno" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-regional">Regional SCC</label></div><input type="text" id="c-regional" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-maincommodity">Main commodity group</label></div><input type="text" id="c-maincommodity" placeholder="Not recorded"></div>
-          </div>
-          <div style="margin-top:13px"><div class="k"><label for="c-quickdesc">Quick description</label></div>
-            <textarea id="c-quickdesc" rows="3" placeholder="Not recorded — their market offering and capability, in a sentence or two."></textarea></div>
-          <div style="margin-top:11px"><div class="k"><label for="c-other-addr">Other addresses</label></div>
-            <textarea id="c-other-addr" rows="2" placeholder="Not recorded"></textarea></div>
-        </section>
+          <section class="card">
+            <h2 class="h2" id="c-tags-head">Tags</h2>
+            <p class="text-faint" style="margin:0 0 12px;font-size:11.5px;line-height:1.5">
+              Tags carry provenance: <strong>Assessed</strong> came from a SCRL and names the component and
+              RAG it came from, <strong>Self-declared</strong> is the member's own. Rows written before
+              14 Dec 2026 have none recorded and read as self-declared.</p>
+            <div style="display:flex;flex-direction:column;gap:11px">
+              <div><div class="k" style="margin-bottom:5px">Capabilities</div>
+                <div id="c-caps-list"></div>
+                <div class="addrow" id="c-add-cap-row"><select id="c-add-cap-sel"></select>
+                  <button class="btn btn-outline btn-sm" onclick="addCompanyTag('cap')">Add</button></div></div>
+              <div><div class="k" style="margin-bottom:5px">Commodities</div>
+                <div id="c-coms-list"></div>
+                <div class="addrow"><select id="c-add-com-sel"></select>
+                  <button class="btn btn-outline btn-sm" onclick="addCompanyTag('com')">Add</button></div></div>
+              <div><div class="k" style="margin-bottom:5px">Accreditations</div>
+                <div id="c-accreds-list"></div>
+                <div class="addrow"><select id="c-add-acred-sel"></select>
+                  <button class="btn btn-outline btn-sm" onclick="addCompanyTag('acred')">Add</button></div></div>
+              <div><div class="k" style="margin-bottom:5px">Markets</div>
+                <div id="c-mkts-list"></div>
+                <div class="addrow"><select id="c-add-mkt-sel"></select>
+                  <button class="btn btn-outline btn-sm" onclick="addCompanyTag('mkt')">Add</button></div></div>
+            </div>
+          </section>
 
-        <section class="card fieldv">
-          <h2 class="h2">Classification</h2>
-          <div class="g3">
-            <div><div class="k"><label for="c-size">Size</label></div><input type="text" id="c-size" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-turnover">Turnover</label></div><input type="text" id="c-turnover" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-employees">Employees</label></div><input type="text" id="c-employees" placeholder="Not recorded"></div>
-            <div><div class="k"><label for="c-dataconf">Data confidence</label></div>
-              <select id="c-dataconf"><option value="">Not recorded</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select></div>
-            <div><div class="k">F4N candidate</div>
-              <label class="chkrow" for="c-f4n"><input type="checkbox" id="c-f4n"><span>Yes</span></label></div>
-            <div><div class="k">F4H2 candidate</div>
-              <label class="chkrow" for="c-f4h2"><input type="checkbox" id="c-f4h2"><span>Yes</span></label></div>
-          </div>
-        </section>
+          <section class="card fieldv">
+            <h2 class="h2">Classification</h2>
+            <div class="g3">
+              <div><div class="k"><label for="c-size">Size</label></div><input type="text" id="c-size" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-turnover">Turnover</label></div><input type="text" id="c-turnover" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-employees">Employees</label></div><input type="text" id="c-employees" placeholder="Not recorded"></div>
+              <div><div class="k"><label for="c-dataconf">Data confidence</label></div>
+                <select id="c-dataconf"><option value="">Not recorded</option><option>HIGH</option><option>MEDIUM</option><option>LOW</option></select></div>
+              <div><div class="k">F4N candidate</div>
+                <label class="chkrow" for="c-f4n"><input type="checkbox" id="c-f4n"><span>Yes</span></label></div>
+              <div><div class="k">F4H2 candidate</div>
+                <label class="chkrow" for="c-f4h2"><input type="checkbox" id="c-f4h2"><span>Yes</span></label></div>
+            </div>
+          </section>
 
-        <section class="card fieldv">
-          <h2 class="h2">Status &amp; nuclear reference</h2>
-          <div class="g3">
-            <div><div class="k"><label for="c-rag">RAG status</label></div>
-              <select id="c-rag"><option value="">Not set</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select></div>
-            <div><div class="k"><label for="c-flag">Flag</label></div><input type="text" id="c-flag" placeholder="None"></div>
-            <div><div class="k">Nuclear reference</div>
-              <label class="chkrow" for="c-nuclear"><input type="checkbox" id="c-nuclear"><span>Yes</span></label></div>
-            <div><div class="k"><label for="c-nucdate">Nuclear ref date</label></div><input type="date" id="c-nucdate"></div>
-            <div style="grid-column:span 2"><div class="k"><label for="c-nucurl">Nuclear ref URL</label></div>
-              <input type="text" id="c-nucurl" placeholder="Not recorded"></div>
-          </div>
-          <div class="g2" style="margin-top:13px">
-            <div><div class="k"><label for="c-flagcomment">Flag comment</label></div><textarea id="c-flagcomment" rows="2" placeholder="Not recorded"></textarea></div>
-            <div><div class="k"><label for="c-notes">Notes</label></div><textarea id="c-notes" rows="2" placeholder="Not recorded"></textarea></div>
-            <div style="grid-column:span 2"><div class="k"><label for="c-marketnotes">Market notes</label></div>
-              <textarea id="c-marketnotes" rows="2" placeholder="Not recorded"></textarea></div>
-          </div>
-        </section>
+        </main>
+        <aside style="flex:1 1 282px;min-width:252px;display:flex;flex-direction:column;gap:13px">
 
-        <section class="card">
-          <h2 class="h2" id="c-tags-head">Tags</h2>
-          <p class="text-faint" style="margin:0 0 12px;font-size:11.5px;line-height:1.5">
-            Tags carry provenance: <strong>Assessed</strong> came from a SCRL and names the component and
-            RAG it came from, <strong>Self-declared</strong> is the member's own. Rows written before
-            14 Dec 2026 have none recorded and read as self-declared.</p>
-          <div style="display:flex;flex-direction:column;gap:11px">
-            <div><div class="k" style="margin-bottom:5px">Capabilities</div>
-              <div id="c-caps-list"></div>
-              <div class="addrow" id="c-add-cap-row"><select id="c-add-cap-sel"></select>
-                <button class="btn btn-outline btn-sm" onclick="addCompanyTag('cap')">Add</button></div></div>
-            <div><div class="k" style="margin-bottom:5px">Commodities</div>
-              <div id="c-coms-list"></div>
-              <div class="addrow"><select id="c-add-com-sel"></select>
-                <button class="btn btn-outline btn-sm" onclick="addCompanyTag('com')">Add</button></div></div>
-            <div><div class="k" style="margin-bottom:5px">Accreditations</div>
-              <div id="c-accreds-list"></div>
-              <div class="addrow"><select id="c-add-acred-sel"></select>
-                <button class="btn btn-outline btn-sm" onclick="addCompanyTag('acred')">Add</button></div></div>
-            <div><div class="k" style="margin-bottom:5px">Markets</div>
-              <div id="c-mkts-list"></div>
-              <div class="addrow"><select id="c-add-mkt-sel"></select>
-                <button class="btn btn-outline btn-sm" onclick="addCompanyTag('mkt')">Add</button></div></div>
-          </div>
-        </section>
+          <div id="c-assesspanel" style="display:none"></div>
 
-        <section class="card" id="c-scrl-section">
-          <h2 class="h2" id="c-scrls-head">SCRL assessments</h2>
-          <div id="c-scrls-list"></div>
-          <details id="c-add-scrl-details" style="margin-top:11px">
-            <summary class="addscrl">+ Add to a SCRL</summary>
-            <div style="border:1px solid var(--line);border-radius:7px;padding:12px 13px;margin-top:9px">
-              <p style="margin:0 0 11px;font-size:12.5px;color:#2b3b4e;line-height:1.55">
-                Pick the SCRL, then the component this firm is a candidate for, and give that pairing its
-                own RAG. Leaving the component blank links the firm to the SCRL only.</p>
-              <div class="grid g3" style="margin-bottom:11px">
-                <div><label class="fl" for="c-add-scrl-sel">SCRL</label>
-                  <select id="c-add-scrl-sel" onchange="loadSCRLComponentsForPicker()"></select></div>
-                <div><label class="fl" for="c-add-scrl-comp">Component</label>
-                  <select id="c-add-scrl-comp"><option value="">&mdash; pick an SCRL first &mdash;</option></select></div>
-                <div><label class="fl" for="c-scrl-rag">RAG</label>
-                  <select id="c-scrl-rag"><option value="">&mdash;</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select></div>
-                <div><label class="fl" for="c-scrl-level">SCRL level</label><input type="number" id="c-scrl-level" min="1" max="9"></div>
-                <div><label class="fl" for="c-scrl-citation">Citation URL</label><input type="text" id="c-scrl-citation"></div>
-                <div><label class="fl" for="c-scrl-capnotes">Capability notes</label><input type="text" id="c-scrl-capnotes"></div>
-              </div>
-              <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap">
-                <button class="btn btn-primary btn-sm" onclick="addCompanyToSCRL()">Add to SCRL</button>
-                <a href="#" id="c-open-site" target="_blank" rel="noopener" style="font-size:12px">Open their website &rarr;</a>
-                <span class="text-faint" style="font-size:11.5px">Check it before you commit the link.</span>
+          <section class="card">
+            <h2 class="h2">Record completeness</h2>
+            <div style="display:flex;align-items:center;gap:13px;margin-bottom:12px">
+              <div id="c-ring"></div>
+              <p class="text-faint" style="margin:0;font-size:11.5px;line-height:1.5">
+                Recomputed from the checks below as you type. The stored
+                <span class="mono">DataComplete</span> column is read-only and is not written back.</p>
+            </div>
+            <div id="c-checklist"></div>
+          </section>
+
+          <section class="card" style="padding:0;overflow:hidden">
+            <div id="c-minimap" class="minimap">No coordinates on this record</div>
+            <div style="padding:13px 15px 15px">
+              <h2 class="h2">Location</h2>
+              <div id="c-coords" class="v">&mdash;</div>
+              <div id="c-pinsrc" style="margin-top:8px"></div>
+              <div style="margin-top:10px">
+                <a href="#" onclick="openGoogleMaps();return false" style="font-size:12.5px">Open in Google Maps</a>
               </div>
             </div>
-          </details>
-        </section>
+          </section>
 
-        <section class="card fieldv">
-          <h2 class="h2">Addresses</h2>
-          <div class="g2">
-            <div>
-              <div class="k" style="margin-bottom:5px">Trading address</div>
-              <input type="text" id="c-address" placeholder="Not recorded" style="margin-bottom:5px">
-              <div class="text-faint" style="font-size:11px">City, county and postcode are under Core.</div>
-            </div>
-            <div>
-              <div class="k" style="margin-bottom:5px">Registered address</div>
-              <input type="text" id="c-regaddress" placeholder="Not recorded" style="margin-bottom:5px">
-              <div class="g2" style="gap:6px">
-                <input type="text" id="c-regcity" placeholder="City">
-                <input type="text" id="c-regcounty" placeholder="County">
+          <section class="card" id="c-attention" style="display:none;border-color:#d8c9ab;border-left:3px solid #c7962f;border-radius:0">
+            <h2 class="h2" style="color:var(--warn)" id="c-attention-head">Needs attention</h2>
+            <div id="c-attention-list"></div>
+          </section>
+
+          <section class="card">
+            <h2 class="h2">Elsewhere</h2>
+            <div id="c-elsewhere" style="font-size:12.5px;line-height:2"></div>
+          </section>
+
+        </aside>
+      </div>
+
+      <div id="c-pane-scrl" class="cpane" style="display:none;flex-wrap:wrap;gap:16px;width:100%;align-items:flex-start">
+        <main style="flex:999 1 560px;min-width:300px;display:flex;flex-direction:column;gap:13px">
+
+          <section class="card" id="c-scrl-section">
+            <h2 class="h2" id="c-scrls-head">SCRL assessments</h2>
+            <div id="c-scrls-list"></div>
+            <details id="c-add-scrl-details" style="margin-top:11px">
+              <summary class="addscrl">+ Add to a SCRL</summary>
+              <div style="border:1px solid var(--line);border-radius:7px;padding:12px 13px;margin-top:9px">
+                <p style="margin:0 0 11px;font-size:12.5px;color:#2b3b4e;line-height:1.55">
+                  Pick the SCRL, then the component this firm is a candidate for, and give that pairing its
+                  own RAG. Leaving the component blank links the firm to the SCRL only.</p>
+                <div class="grid g3" style="margin-bottom:11px">
+                  <div><label class="fl" for="c-add-scrl-sel">SCRL</label>
+                    <select id="c-add-scrl-sel" onchange="loadSCRLComponentsForPicker()"></select></div>
+                  <div><label class="fl" for="c-add-scrl-comp">Component</label>
+                    <select id="c-add-scrl-comp"><option value="">&mdash; pick an SCRL first &mdash;</option></select></div>
+                  <div><label class="fl" for="c-scrl-rag">RAG</label>
+                    <select id="c-scrl-rag"><option value="">&mdash;</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select></div>
+                  <div><label class="fl" for="c-scrl-level">SCRL level</label><input type="number" id="c-scrl-level" min="1" max="9"></div>
+                  <div><label class="fl" for="c-scrl-citation">Citation URL</label><input type="text" id="c-scrl-citation"></div>
+                  <div><label class="fl" for="c-scrl-capnotes">Capability notes</label><input type="text" id="c-scrl-capnotes"></div>
+                </div>
+                <div style="display:flex;gap:9px;align-items:center;flex-wrap:wrap">
+                  <button class="btn btn-primary btn-sm" onclick="addCompanyToSCRL()">Add to SCRL</button>
+                  <a href="#" id="c-open-site" target="_blank" rel="noopener" style="font-size:12px">Open their website &rarr;</a>
+                  <span class="text-faint" style="font-size:11.5px">Check it before you commit the link.</span>
+                </div>
               </div>
-              <input type="text" id="c-regpostcode" placeholder="Postcode" style="margin-top:5px">
+            </details>
+          </section>
+
+        </main>
+      </div>
+
+      <div id="c-pane-ref" class="cpane" style="display:none;flex-wrap:wrap;gap:16px;width:100%;align-items:flex-start">
+        <main style="flex:999 1 560px;min-width:300px;display:flex;flex-direction:column;gap:13px">
+
+          <section class="card fieldv">
+            <h2 class="h2">Status &amp; nuclear reference</h2>
+            <div class="g3">
+              <div><div class="k"><label for="c-rag">RAG status</label></div>
+                <select id="c-rag"><option value="">Not set</option><option>Green</option><option>Amber</option><option>Red</option><option>Grey</option></select></div>
+              <div><div class="k"><label for="c-flag">Flag</label></div><input type="text" id="c-flag" placeholder="None"></div>
+              <div><div class="k">Nuclear reference</div>
+                <label class="chkrow" for="c-nuclear"><input type="checkbox" id="c-nuclear"><span>Yes</span></label></div>
+              <div><div class="k"><label for="c-nucdate">Nuclear ref date</label></div><input type="date" id="c-nucdate"></div>
+              <div style="grid-column:span 2"><div class="k"><label for="c-nucurl">Nuclear ref URL</label></div>
+                <input type="text" id="c-nucurl" placeholder="Not recorded"></div>
             </div>
-          </div>
-          <p class="text-faint" style="margin:11px 0 0;font-size:11.5px;line-height:1.5">
-            The registered address comes from Companies House and is often an accountant's or formation
-            agent's, so the map pin uses the trading postcode where there is one.</p>
-        </section>
-
-        <!-- ══ COMPANIES HOUSE ══════════════════════════════════════════ -->
-        <section class="card">
-          <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
-            <h2 class="h2" style="flex:999 1 auto;margin:0">Companies House</h2>
-            <button class="btn btn-outline btn-sm" style="flex:0 0 auto"
-                    onclick="refreshChForRecord()">Refresh from Companies House</button>
-          </div>
-          <div id="c-chpanel" style="margin-top:11px"></div>
-          <p class="text-faint" style="margin:11px 0 0;font-size:11.5px;line-height:1.5">
-            Read-only: these come from Companies House, not from anyone here. Previous names are what the
-            registration was called before — searching one of them now finds this company.</p>
-        </section>
-
-        <!-- ══ COMPANIES HOUSE ═══════════════════════════════════════════════
-             Loaded 12-13 Dec 2026 from the Companies House free company data
-             product (the monthly register snapshot), not typed by anyone here.
-             Read-only on purpose: saveCompany() must never write these back,
-             or the next register load and the record will start disagreeing.
-             Collapsed by default — useful, but not needed day to day. -->
-        <section class="card" id="c-chcard" style="display:none;padding:0">
-          <details id="c-chdetails">
-            <summary style="cursor:pointer;padding:15px 17px;font-weight:600;font-size:13.5px;
-                            color:#10243a;list-style:none;display:flex;align-items:center;
-                            justify-content:space-between;gap:12px">
-              <span>Companies House</span>
-              <span id="c-chsummary" style="font-weight:400;font-size:12px;color:#6b7f92"></span>
-            </summary>
-            <div style="padding:0 17px 16px" id="c-chbody"></div>
-          </details>
-        </section>
-
-      </main>
-
-      <aside style="flex:1 1 282px;min-width:252px;display:flex;flex-direction:column;gap:13px">
-
-        <div id="c-assesspanel" style="display:none"></div>
-
-        <section class="card">
-          <h2 class="h2">Record completeness</h2>
-          <div style="display:flex;align-items:center;gap:13px;margin-bottom:12px">
-            <div id="c-ring"></div>
-            <p class="text-faint" style="margin:0;font-size:11.5px;line-height:1.5">
-              Recomputed from the checks below as you type. The stored
-              <span class="mono">DataComplete</span> column is read-only and is not written back.</p>
-          </div>
-          <div id="c-checklist"></div>
-        </section>
-
-        <section class="card" style="padding:0;overflow:hidden">
-          <div id="c-minimap" class="minimap">No coordinates on this record</div>
-          <div style="padding:13px 15px 15px">
-            <h2 class="h2">Location</h2>
-            <div id="c-coords" class="v">&mdash;</div>
-            <div id="c-pinsrc" style="margin-top:8px"></div>
-            <div style="margin-top:10px">
-              <a href="#" onclick="openGoogleMaps();return false" style="font-size:12.5px">Open in Google Maps</a>
+            <div class="g2" style="margin-top:13px">
+              <div><div class="k"><label for="c-flagcomment">Flag comment</label></div><textarea id="c-flagcomment" rows="2" placeholder="Not recorded"></textarea></div>
+              <div><div class="k"><label for="c-notes">Notes</label></div><textarea id="c-notes" rows="2" placeholder="Not recorded"></textarea></div>
+              <div style="grid-column:span 2"><div class="k"><label for="c-marketnotes">Market notes</label></div>
+                <textarea id="c-marketnotes" rows="2" placeholder="Not recorded"></textarea></div>
             </div>
-          </div>
-        </section>
+          </section>
 
-        <section class="card" id="c-attention" style="display:none;border-color:#d8c9ab;border-left:3px solid #c7962f;border-radius:0">
-          <h2 class="h2" style="color:var(--warn)" id="c-attention-head">Needs attention</h2>
-          <div id="c-attention-list"></div>
-        </section>
+          <section class="card fieldv">
+            <h2 class="h2">Addresses</h2>
+            <div class="g2">
+              <div>
+                <div class="k" style="margin-bottom:5px">Trading address</div>
+                <input type="text" id="c-address" placeholder="Not recorded" style="margin-bottom:5px">
+                <div class="text-faint" style="font-size:11px">City, county and postcode are under Core.</div>
+              </div>
+              <div>
+                <div class="k" style="margin-bottom:5px">Registered address</div>
+                <input type="text" id="c-regaddress" placeholder="Not recorded" style="margin-bottom:5px">
+                <div class="g2" style="gap:6px">
+                  <input type="text" id="c-regcity" placeholder="City">
+                  <input type="text" id="c-regcounty" placeholder="County">
+                </div>
+                <input type="text" id="c-regpostcode" placeholder="Postcode" style="margin-top:5px">
+              </div>
+            </div>
+            <p class="text-faint" style="margin:11px 0 0;font-size:11.5px;line-height:1.5">
+              The registered address comes from Companies House and is often an accountant's or formation
+              agent's, so the map pin uses the trading postcode where there is one.</p>
+          </section>
 
-        <section class="card">
-          <h2 class="h2">Elsewhere</h2>
-          <div id="c-elsewhere" style="font-size:12.5px;line-height:2"></div>
-        </section>
+          <section class="card">
+            <div style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap">
+              <h2 class="h2" style="flex:999 1 auto;margin:0">Companies House</h2>
+              <button class="btn btn-outline btn-sm" style="flex:0 0 auto"
+                      onclick="refreshChForRecord()">Refresh from Companies House</button>
+            </div>
+            <div id="c-chpanel" style="margin-top:11px"></div>
+            <p class="text-faint" style="margin:11px 0 0;font-size:11.5px;line-height:1.5">
+              Read-only: these come from Companies House, not from anyone here. Previous names are what the
+              registration was called before — searching one of them now finds this company.</p>
+          </section>
 
-      </aside>
-    </div>
+          <section class="card" id="c-chcard" style="display:none;padding:0">
+            <details id="c-chdetails">
+              <summary style="cursor:pointer;padding:15px 17px;font-weight:600;font-size:13.5px;
+                              color:#10243a;list-style:none;display:flex;align-items:center;
+                              justify-content:space-between;gap:12px">
+                <span>Companies House</span>
+                <span id="c-chsummary" style="font-weight:400;font-size:12px;color:#6b7f92"></span>
+              </summary>
+              <div style="padding:0 17px 16px" id="c-chbody"></div>
+            </details>
+          </section>
+
+
+          <section class="card fieldv">
+            <h2 class="h2">Website analysis</h2>
+            <div class="g3">
+              <div><div class="k">Last analysed</div><div class="v" id="c-crawl-date">&mdash;</div></div>
+              <div><div class="k">Fetch result</div><div class="v" id="c-crawl-result">&mdash;</div></div>
+              <div><div class="k">Page read</div><div class="v" id="c-crawl-url">&mdash;</div></div>
+            </div>
+            <p class="text-faint" style="margin:11px 0 0;font-size:11.5px;line-height:1.5">
+              Written by the crawler, not from this screen. Use <strong>Last analysis</strong> above to see what it proposed.</p>
+          </section>
+
+        </main>
+      </div>
+      </div>
   </section>
 
   <!-- ══ SCRAPE REVIEW ══════════════════════════════════════════════════ -->
@@ -767,11 +799,15 @@ button.copill:hover { border-color:currentColor; }
     <div class="topbar">
       <a href="#" onclick="navigate('scrlList');return false" style="color:#8fb6d4;font-size:12.5px">&larr; SCRLs</a>
       <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px;margin-top:8px">
-        <div style="flex:999 1 280px;min-width:0"><h1 id="sd-title">—</h1><div class="sub" id="sd-subtitle">—</div></div>
+        <div style="flex:999 1 280px;min-width:0"><h1 id="sd-title">—</h1><div class="sub" id="sd-subtitle">—</div>
+          <div id="sd-delpanel" style="display:none;margin-top:11px"></div></div>
         <div style="display:flex;gap:7px;flex-wrap:wrap">
           <button class="btn btn-outline btn-sm" style="color:#c6d9e8;border-color:#2e5a7d" onclick="navigate('scrlOverview')">Overview</button>
           <button class="btn btn-outline btn-sm" style="color:#c6d9e8;border-color:#2e5a7d" onclick="navigate('report')">Report</button>
           <button class="btn btn-primary" onclick="saveSCRL()">Save</button>
+          <button class="btn btn-danger btn-sm" id="sd-delbtn"
+                  style="display:none;color:#f0b5ae;border-color:#7d3a33;background:none"
+                  onclick="previewDeleteScrl()">Delete SCRL</button>
         </div>
       </div>
       <div id="sd-headline" style="display:flex;flex-wrap:wrap;gap:20px;margin-top:12px;font-size:12.5px;color:#c6d9e8"></div>
@@ -2436,6 +2472,7 @@ function renderCompany(company) {
   setVal('c-updatedby', currentUser?.name || str(c.UpdatedBy));
 
   renderHeadPills(c);
+  renderCrawlCard(c);
   renderCHCard(c);
 
   setVal('c-name', c.Title);           setVal('c-city', c.City);
@@ -2464,6 +2501,8 @@ function renderCompany(company) {
   document.getElementById('btn-view-scrape').style.display = isNew ? 'none' : 'inline-block';
   const det = document.getElementById('c-add-scrl-details');
   if (det) det.open = false;
+  showCompanyTab('record');
+  setScrlCount(0);
 
   const site = document.getElementById('c-open-site');
   const url = str(c.Website);
@@ -2489,6 +2528,39 @@ function renderCompany(company) {
     loadCompanyAccredsMkts();
     loadCompanySCRLs();
   }
+}
+
+/* ── website analysis card ────────────────────────────────────────────────
+   Read-only view of what the crawler wrote. These three are the SharePoint
+   column names on Companies — if one is spelled differently the card says so
+   rather than showing a silent dash, so a rename is obvious on screen. */
+function renderCrawlCard(c) {
+  const CRAWL_COLS = { date:'SiteFetchedDate', result:'SiteFetchResult', url:'SiteFetchedURL' };
+  const put = (elId, col, asLink) => {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (c && !(col in c)) {
+      el.innerHTML = `<span class="text-faint" style="font-style:italic">no ${esc(col)} column</span>`;
+      return;
+    }
+    const v = str(c && c[col]);
+    if (!v) { el.textContent = '\u2014'; return; }
+    if (asLink) {
+      const href = /^https?:/i.test(v) ? v : 'https://' + v;
+      el.innerHTML = `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(v)}</a>`;
+    } else {
+      el.textContent = v;
+    }
+  };
+  const d = document.getElementById('c-crawl-date');
+  if (d && c && (CRAWL_COLS.date in c)) {
+    const raw = str(c[CRAWL_COLS.date]);
+    d.textContent = raw ? fmtDate(raw) : '\u2014';
+  } else {
+    put('c-crawl-date', CRAWL_COLS.date, false);
+  }
+  put('c-crawl-result', CRAWL_COLS.result, false);
+  put('c-crawl-url',    CRAWL_COLS.url,    true);
 }
 
 function renderHeadPills(c) {
@@ -2640,7 +2712,35 @@ async function renderMiniMap(c) {
   }
 }
 
+/* ── company record tabs ──────────────────────────────────────────────────
+   Panes are hidden, never detached: saveCompany() reads every field by id
+   whichever tab is showing, and the completeness ring listens for input on
+   fields that live on the Reference tab. */
+function showCompanyTab(which) {
+  const tabs = ['record', 'scrl', 'ref'];
+  if (!tabs.includes(which)) which = 'record';
+  for (const t of tabs) {
+    const pane = document.getElementById('c-pane-' + t);
+    const tab  = document.getElementById('c-tab-' + t);
+    if (pane) pane.style.display = (t === which) ? 'flex' : 'none';
+    if (tab)  tab.setAttribute('aria-selected', t === which ? 'true' : 'false');
+  }
+}
+
+/* Count of SCRLs this firm sits on — shown in the topbar and on the tab.
+   Called by loadCompanySCRLs once the rows are back. */
+function setScrlCount(n) {
+  const tab  = document.getElementById('c-tab-scrl');
+  const pill = document.getElementById('c-scrlpill');
+  if (tab)  tab.textContent = n ? `SCRLs \u00b7 ${n}` : 'SCRLs';
+  if (pill) {
+    pill.style.display = n ? 'inline-block' : 'none';
+    pill.textContent   = n === 1 ? 'On 1 SCRL' : `On ${n} SCRLs`;
+  }
+}
+
 function focusAddToScrl() {
+  showCompanyTab('scrl');
   const det = document.getElementById('c-add-scrl-details');
   if (!det) return;
   det.open = true;
@@ -2920,6 +3020,7 @@ async function loadCompanySCRLs() {
     const list = document.getElementById('c-scrls-list');
     const head = document.getElementById('c-scrls-head');
     if (head) head.textContent = rows.length ? `SCRL assessments · ${rows.length}` : 'SCRL assessments';
+    setScrlCount(rows.length);
     if (!rows.length) {
       list.innerHTML = '<div class="text-faint" style="font-size:12.5px">Not in any SCRL yet.</div>';
       showLoading(false); return;
@@ -3917,10 +4018,175 @@ function renderSCRLDetail(scrl) {
   state.assessComponent = (state.assessing && state.assessing.scrlId === s.ID)
     ? state.assessing.componentId : null;
   state.assessScope = new Set();
+  const delBtn = document.getElementById('sd-delbtn');
+  if (delBtn) delBtn.style.display = s.ID ? 'inline-block' : 'none';
+  closeDeleteScrl();
   document.getElementById('sd-firm-panel').style.display = 'none';
   // A preview left open on another SCRL would otherwise write into this one.
   _compImport = null; impOut('');
   renderAssess();
+}
+
+/* ── delete a SCRL ─────────────────────────────────────────────────────────
+   Deletes the assessment and everything written because of it: its
+   components, its firm rows, its component links, and the capability and
+   commodity tags this SCRL put on companies.
+
+   Two things worth knowing before using it.
+
+   One: it can only take back tags that carry provenance. Tags written before
+   14 Dec 2026 have no Source or SourceRef, so there is no way to tell which
+   assessment put them there — they are left alone, and the count below says
+   how many rows that applies to. A SCRL assessed before that date cannot be
+   fully reversed by this or anything else.
+
+   Two: a tag is removed only when its SourceRef names this SCRL. If the same
+   capability was also confirmed by a different assessment the row stays, and
+   if a firm declared it themselves the row was never ours to remove.
+
+   Nothing is touched until the preview has been read and the title typed
+   back, because the one thing worse than a stale SCRL is a deleted one.      */
+const DEL = { scrlId: null, plan: null, running: false };
+
+function delOut(h) {
+  const el = document.getElementById('sd-delpanel');
+  if (!el) return;
+  el.innerHTML = h;
+  el.style.display = h ? 'block' : 'none';
+}
+
+function closeDeleteScrl() { DEL.scrlId = null; DEL.plan = null; delOut(''); }
+
+async function previewDeleteScrl() {
+  const s = state.selectedSCRL;
+  if (!s || !s.ID) { toast('Open a saved SCRL first', 'warning'); return; }
+  if (DEL.running) return;
+  DEL.running = true;
+  delOut('<div class="note"><span class="spinner"></span> Working out what would be removed…</div>');
+  try {
+    const id = s.ID;
+    const [comps, firms, links] = await Promise.all([
+      spGetAll('SCRL_Components', 'ID,Title', `SCRL_ID_Ref eq ${id}`),
+      spGetAll('SCRL_Companies', 'ID,field_4', `field_1 eq ${id}`),
+      spGetAll('SCRL_Company_Components', 'ID,CompanyName_Ref,ComponentName_Ref', `SCRL_ID_Ref eq ${id}`),
+    ]);
+    /* SourceRef is a text column and startswith() is not dependable across
+       SharePoint configurations, so the assessed rows are fetched and matched
+       here. There are few of them — only what this feature has written. */
+    const prefix = `SCRL ${id} ·`;
+    const [capRows, comRows] = await Promise.all([
+      spGetAll('Company_Capabilities', 'ID,CompanyName_Ref,CapabilityName_Ref,SourceRef', `Source eq 'Assessed'`),
+      spGetAll('Company_Commodities',  'ID,CompanyName_Ref,CommodityName_Ref,SourceRef',  `Source eq 'Assessed'`),
+    ]);
+    const mine = r => str(r.SourceRef).startsWith(prefix);
+    const caps = capRows.filter(mine);
+    const coms = comRows.filter(mine);
+
+    DEL.scrlId = id;
+    DEL.plan = { comps, firms, links, caps, coms };
+    renderDeletePlan(s);
+  } catch (e) {
+    delOut(`<div class="note bad"><strong>Could not read what would be removed:</strong> ${esc(e.message)}<br>
+      Nothing has been deleted.</div>`);
+  }
+  DEL.running = false;
+}
+
+function renderDeletePlan(s) {
+  const p = DEL.plan;
+  if (!p) return;
+  const n = p.comps.length + p.firms.length + p.links.length + p.caps.length + p.coms.length;
+  const row = (count, what, sample) => `<tr><td style="text-align:right;font-weight:600;width:60px">${count}</td>
+      <td>${esc(what)}</td><td class="text-faint" style="font-size:11.5px">${esc(sample)}</td></tr>`;
+  const first = (arr, f) => arr.length ? f(arr[0]) + (arr.length > 1 ? `, and ${arr.length - 1} more` : '') : '—';
+  delOut(`<div class="note bad">
+    <strong>Delete ${esc(str(s.Title))} and everything written because of it</strong>
+    <table class="tbl" style="margin:10px 0 0">
+      <tbody>
+        ${row(p.comps.length, 'components', first(p.comps, x => str(x.Title)))}
+        ${row(p.links.length, 'firm-to-component links', first(p.links, x => `${str(x.CompanyName_Ref)} on ${str(x.ComponentName_Ref)}`))}
+        ${row(p.firms.length, 'firm rows on this SCRL', first(p.firms, x => str(x.field_4)))}
+        ${row(p.caps.length, 'capabilities this SCRL put on companies', first(p.caps, x => `${str(x.CapabilityName_Ref)} on ${str(x.CompanyName_Ref)}`))}
+        ${row(p.coms.length, 'commodities this SCRL put on companies', first(p.coms, x => `${str(x.CommodityName_Ref)} on ${str(x.CompanyName_Ref)}`))}
+        <tr><td style="text-align:right;font-weight:600">1</td><td>the SCRL itself</td><td></td></tr>
+      </tbody></table>
+    <p style="margin:11px 0 0;font-size:12px;line-height:1.55">
+      Capability and commodity rows are only removed where they say they came from this SCRL. Anything a company
+      declared itself, anything another assessment confirmed, and anything written before provenance was recorded
+      on 14 Dec 2026 is left alone — so an older SCRL cannot be fully undone by this.</p>
+    <p style="margin:9px 0 0;font-size:12px">Type <strong>${esc(str(s.Title))}</strong> to confirm.</p>
+    <div style="display:flex;gap:7px;align-items:center;margin-top:8px;flex-wrap:wrap">
+      <input type="text" id="sd-delconfirm" autocomplete="off" placeholder="SCRL title"
+             style="flex:1 1 220px;min-width:170px;padding:5px 8px;font-size:12.5px"
+             oninput="syncDeleteConfirm()">
+      <button class="btn btn-danger btn-sm" id="sd-delgo" disabled onclick="runDeleteScrl()">Delete ${n} record${n === 1 ? '' : 's'}</button>
+      <button class="btn btn-outline btn-sm" onclick="closeDeleteScrl()">Cancel</button>
+    </div></div>`);
+}
+
+function syncDeleteConfirm() {
+  const want = str(state.selectedSCRL && state.selectedSCRL.Title);
+  const got  = getVal('sd-delconfirm');
+  const btn  = document.getElementById('sd-delgo');
+  if (btn) btn.disabled = !want || got !== want;
+}
+
+async function runDeleteScrl() {
+  const s = state.selectedSCRL;
+  const p = DEL.plan;
+  if (!s || !s.ID || !p || DEL.scrlId !== s.ID) { toast('Preview it again first', 'warning'); return; }
+  if (getVal('sd-delconfirm') !== str(s.Title)) { toast('The title does not match', 'error'); return; }
+  if (DEL.running) return;
+  DEL.running = true;
+  const btn = document.getElementById('sd-delgo');
+  if (btn) { btn.disabled = true; btn.textContent = 'Deleting…'; }
+  showLoading(true);
+
+  /* Order matters: the things that point at the SCRL go before the SCRL, so
+     an interruption leaves orphans that can be found again rather than rows
+     pointing at a record that is gone. */
+  const jobs = [
+    ['Company_Capabilities', p.caps],
+    ['Company_Commodities',  p.coms],
+    ['SCRL_Company_Components', p.links],
+    ['SCRL_Companies', p.firms],
+    ['SCRL_Components', p.comps],
+  ];
+  let done = 0;
+  const failed = [];
+  for (const [list, rows] of jobs) {
+    for (const r of rows) {
+      try { await spDelete(list, r.ID); done++; }
+      catch (e) { failed.push(`${list} ${r.ID}: ${e && e.message ? e.message : e}`); }
+    }
+  }
+  let scrlGone = false;
+  if (!failed.length) {
+    try { await spDelete('SCRLs', s.ID); scrlGone = true; done++; }
+    catch (e) { failed.push(`SCRLs ${s.ID}: ${e && e.message ? e.message : e}`); }
+  }
+  showLoading(false);
+  DEL.running = false;
+
+  if (failed.length) {
+    delOut(`<div class="note bad"><strong>${done} removed, ${failed.length} failed — the SCRL itself was kept.</strong>
+      <div style="margin-top:7px;font-size:11.5px;line-height:1.6">${failed.slice(0, 8).map(esc).join('<br>')}
+      ${failed.length > 8 ? `<br>and ${failed.length - 8} more` : ''}</div>
+      <p style="margin:9px 0 0;font-size:12px">Preview again to see what is left.</p></div>`);
+    toast(`${done} removed, ${failed.length} failed`, 'error');
+    return;
+  }
+
+  toast(`${str(s.Title)} deleted — ${done} records removed`, 'success');
+  DEL.plan = null; DEL.scrlId = null;
+  state.scrls = state.scrls.filter(x => x.ID !== s.ID);
+  state.selectedSCRL = null;
+  _scrlStats = null; _scrlStatsPromise = null;
+  // The tag index still holds what was just removed; rebuilt on the next load.
+  tagIndex.caps.clear(); tagIndex.coms.clear();
+  _asMulti = null;
+  populateCompanyDropdowns(); populateSCRLDropdowns();
+  navigate('scrlList');
 }
 
 async function saveSCRL() {
