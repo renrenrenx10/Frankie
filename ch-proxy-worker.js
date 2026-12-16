@@ -111,6 +111,13 @@ export default {
       return handleBlob(request, url, env);
     }
 
+    // --- Web Analytics route: nuccol.co.uk traffic for the Stats Overview
+    // screen in scc.html. Added 2026-12-07. The Cloudflare account API token
+    // must never reach the browser, so the read happens here.
+    if (url.pathname === '/cf-analytics') {
+      return handleCfAnalytics(member, url, env);
+    }
+
     // Match prefix
     let upstream = null;
     let pathRemainder = '';
@@ -203,13 +210,33 @@ export default {
         });
       }
       const text = await resp.text();
+      // Harvest mailto: addresses BEFORE the tag strip below removes every href.
+      // Added 2026-12-16 for the DataVault website analysis, which needs a contact
+      // address: by the time `stripped` exists, <a href="mailto:..."> has become the
+      // link text alone and the address is gone. Only addresses written in visible
+      // body text ever survived, which is why the crawl could rarely fill Email.
+      //
+      // Additive only — `text` is unchanged, so every existing caller of /fetch
+      // (wFetch in datavault.html, the Frankie drawers) is unaffected.
+      const emails = [];
+      for (const m of text.matchAll(/mailto:([^"'>\s]+)/gi)) {
+        let raw = m[1].split("?")[0];
+        try { raw = decodeURIComponent(raw); } catch (e) { /* stray % — use it as-is */ }
+        // One href can carry several addresses: href="mailto:a@x.co.uk,b@x.co.uk"
+        for (const part of raw.split(/[,;]/)) {
+          const addr = part.trim().toLowerCase();
+          if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(addr)) continue;
+          if (!emails.includes(addr)) emails.push(addr);
+        }
+        if (emails.length >= 20) break;
+      }
       // Strip HTML tags server-side to reduce payload size
       const stripped = text.replace(/<style[^>]*>[\s\S]*?<\/style>/gi, ' ')
                            .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, ' ')
                            .replace(/<[^>]+>/g, ' ')
                            .replace(/\s{3,}/g, ' ')
                            .slice(0, 15000); // cap at 15k chars
-      return new Response(JSON.stringify({ text: stripped, url: target }), {
+      return new Response(JSON.stringify({ text: stripped, emails, url: target }), {
         status: 200, headers: { 'Content-Type': 'application/json', ...corsHeaders() },
       });
     }
@@ -295,6 +322,136 @@ function corsHeaders() {
 
 // Validate the caller's Supabase session token by asking Supabase directly.
 // Returns the user object if valid, or null if missing/invalid/expired/revoked.
+/**
+ * /cf-analytics — read-only roll-up of nuccol.co.uk traffic from Cloudflare
+ * Web Analytics, for the Stats Overview screen in scc.html.
+ *
+ * WHY IT LIVES HERE. Reading Web Analytics needs an account-scoped Cloudflare
+ * API token. That cannot sit in scc.html, where anyone with the page source
+ * would have it — the same mistake the /blob routes were built to undo.
+ *
+ * STAFF ONLY. checkAuth() upstream accepts ANY valid Supabase session, which
+ * includes every F4N member with a portal login. Website traffic is internal,
+ * so this route narrows that to nuccol.co.uk addresses. Existing routes are
+ * unchanged.
+ *
+ * Secrets to set (Workers → ch → Settings → Variables, all encrypted):
+ *   CF_ANALYTICS_TOKEN = API token with Account → Account Analytics → Read.
+ *                        Nothing more. Create a fresh read-only token rather
+ *                        than reusing a deploy token.
+ *   CF_ACCOUNT_ID      = optional override of the account tag below.
+ *   CF_SITE_TAG        = optional override. This is the 32-hex value from the
+ *                        data-cf-beacon attribute in the Web Analytics
+ *                        snippet — NOT the siteTag in the dashboard URL,
+ *                        which can point at a stale property.
+ *
+ * NOTE ON PLANS: the GraphQL Analytics API may not be available on the free
+ * plan. If it is not, Cloudflare's own error is passed straight through
+ * below rather than being swallowed, so the cause is visible in the response.
+ */
+async function handleCfAnalytics(member, url, env) {
+  const reply = (body, status) => new Response(JSON.stringify(body), {
+    status: status || 200,
+    headers: { 'Content-Type': 'application/json', ...corsHeaders() },
+  });
+
+  const email = (member && member.email) || '';
+  if (!/@nuccol\.co\.uk$/i.test(email)) {
+    return reply({ error: 'Staff only — this route is limited to nuccol.co.uk accounts' }, 403);
+  }
+
+  const token = env.CF_ANALYTICS_TOKEN;
+  if (!token) {
+    return reply({ error: 'CF_ANALYTICS_TOKEN is not set on this Worker', configured: false }, 501);
+  }
+
+  const accountTag = env.CF_ACCOUNT_ID || 'df0052f39852f9536c1bc7ed7eecef52';
+  const siteTag    = env.CF_SITE_TAG   || 'dae355f52c8648e9b8a7c5ef1ffdc94c';
+
+  let days = parseInt(url.searchParams.get('days') || '30', 10);
+  if (!Number.isFinite(days)) days = 30;
+  days = Math.min(Math.max(days, 1), 90);
+
+  const end   = new Date();
+  const start = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+  // Three aliased groups in one request: totals, top pages, top countries.
+  // Only `requestPath` and `countryName` are used as dimensions — both are
+  // confirmed RUM dimensions. Anything less certain would fail the whole
+  // document, since one bad alias errors the lot.
+  const query = `query Rum($acc: String!, $site: String!, $start: Time!, $end: Time!) {
+    viewer {
+      accounts(filter: { accountTag: $acc }) {
+        totals: rumPageloadEventsAdaptiveGroups(
+          limit: 1,
+          filter: { siteTag: $site, datetime_geq: $start, datetime_leq: $end }
+        ) { count sum { visits } }
+
+        byPath: rumPageloadEventsAdaptiveGroups(
+          limit: 15, orderBy: [count_DESC],
+          filter: { siteTag: $site, datetime_geq: $start, datetime_leq: $end }
+        ) { count sum { visits } dimensions { requestPath } }
+
+        byCountry: rumPageloadEventsAdaptiveGroups(
+          limit: 10, orderBy: [count_DESC],
+          filter: { siteTag: $site, datetime_geq: $start, datetime_leq: $end }
+        ) { count sum { visits } dimensions { countryName } }
+      }
+    }
+  }`;
+
+  try {
+    const resp = await fetch('https://api.cloudflare.com/client/v4/graphql', {
+      method: 'POST',
+      headers: {
+        'Authorization': 'Bearer ' + token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        query,
+        variables: {
+          acc: accountTag, site: siteTag,
+          start: start.toISOString(), end: end.toISOString(),
+        },
+      }),
+    });
+
+    const payload = await resp.json();
+
+    // GraphQL answers 200 with an errors array, so HTTP status alone is not enough.
+    if (payload.errors && payload.errors.length) {
+      return reply({
+        error: 'Cloudflare rejected the analytics query',
+        detail: payload.errors.map(e => e.message).join('; '),
+        configured: true,
+      }, 502);
+    }
+
+    const acct = payload?.data?.viewer?.accounts?.[0] || {};
+    const totals = (acct.totals || [])[0];
+
+    return reply({
+      configured: true,
+      days,
+      pageViews: totals ? totals.count : 0,
+      visits:    totals && totals.sum ? totals.sum.visits : 0,
+      since:     start.toISOString(),
+      byPath:    (acct.byPath || []).map(r => ({
+                   path:   r.dimensions ? r.dimensions.requestPath : '',
+                   views:  r.count,
+                   visits: r.sum ? r.sum.visits : 0,
+                 })),
+      byCountry: (acct.byCountry || []).map(r => ({
+                   country: r.dimensions ? r.dimensions.countryName : '',
+                   views:   r.count,
+                   visits:  r.sum ? r.sum.visits : 0,
+                 })),
+    });
+  } catch (e) {
+    return reply({ error: 'Could not reach the Cloudflare analytics API', detail: String(e) }, 502);
+  }
+}
+
 async function checkAuth(request, env) {
   const authHeader = request.headers.get('Authorization') || '';
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
