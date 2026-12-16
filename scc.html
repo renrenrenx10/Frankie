@@ -12092,13 +12092,23 @@ async function sdbLoad(force) {
   if (loading) loading.style.display = 'block';
 
   try {
-    const [caps, coms, acreds, mkts, companies] = await Promise.all([
+    const [caps, coms, acreds, mkts, companies, archive] = await Promise.all([
       spGetAll('Capabilities', 'ID,Title', 2000),
       spGetAll('Commodities', 'ID,Title', 2000),
       spGetAll('Accreditations', 'ID,Title', 2000),
       spGetAll('Markets', 'ID,Title', 2000),
-      spGetAll('Companies', '', 5000)
+      spGetAll('Companies', '', 5000),
+      /* A merge in DataVault leaves the absorbed record in Companies exactly
+         as it was - not edited, not deleted - and records it here instead.
+         Without this list every merge shows up as a duplicate: 275 of them
+         on 16 Dec 2026. The dedupe pass also writes summary rows carrying
+         ItemID_Ref 0, which are not an absorbed company and must not be
+         treated as one. */
+      spGetAll('Company_Archive', 'ID,ItemID_Ref', 5000)
     ]);
+    const sdbAbsorbed = new Set(
+      (archive || []).map(r => Number(r.ItemID_Ref)).filter(n => n > 0).map(String)
+    );
     const [capsJ, comsJ, acredsJ, mktsJ] = await Promise.all([
       spGetAll('Company_Capabilities', 'CompanyID_Ref,CapabilityName_Ref', 5000),
       spGetAll('Company_Commodities', 'CompanyID_Ref,CommodityName_Ref', 5000),
@@ -12110,7 +12120,10 @@ async function sdbLoad(force) {
     sdbState.commodities = coms.sort((a, b) => (a.Title || '').localeCompare(b.Title || ''));
     sdbState.accreditations = acreds.sort((a, b) => (a.Title || '').localeCompare(b.Title || ''));
     sdbState.markets = mkts.sort((a, b) => (a.Title || '').localeCompare(b.Title || ''));
-    sdbState.companies = companies.map(sdbNormaliseCompany).sort((a, b) => (a.Title || '').localeCompare(b.Title || ''));
+    sdbState.companies = companies
+      .filter(c => !sdbAbsorbed.has(String(c.ID)))
+      .map(sdbNormaliseCompany).sort((a, b) => (a.Title || '').localeCompare(b.Title || ''));
+    sdbState.hiddenByMerge = companies.length - sdbState.companies.length;
     sdbState.counties = [...new Set(sdbState.companies.map(c => c.County).filter(Boolean))].sort();
     sdbJunctions = { caps: capsJ, coms: comsJ, acreds: acredsJ, mkts: mktsJ };
     sdbBuildTagIndex();
