@@ -420,6 +420,7 @@ button.copill:hover { border-color:currentColor; }
       <button class="navitem" id="nav-search"    onclick="navigate('search')">Companies</button>
       <button class="navitem" id="nav-scrlList"  onclick="navigate('scrlList')">SCRLs</button>
       <button class="navitem" id="nav-mergeList" onclick="navigate('mergeList')">Duplicates</button>
+      <button class="navitem" id="nav-crawl"     onclick="navigate('crawl')">Crawl</button>
     </nav>
     <div class="who">
       <span id="user-name"></span>
@@ -759,7 +760,7 @@ button.copill:hover { border-color:currentColor; }
   <!-- ══ SCRAPE REVIEW ══════════════════════════════════════════════════ -->
   <section class="screen" id="screen-scrapeReview">
     <div class="topbar">
-      <a href="#" onclick="backToCompany();return false" style="color:#8fb6d4;font-size:12.5px">&larr; Back to company</a>
+      <a href="#" id="sr-back" onclick="backFromReview();return false" style="color:#8fb6d4;font-size:12.5px">&larr; Back to company</a>
       <h1 style="margin-top:8px">Scrape review</h1>
       <div class="sub" id="sr-sub">—</div>
     </div>
@@ -778,10 +779,47 @@ button.copill:hover { border-color:currentColor; }
         <div id="sr-extra" style="font-size:12.5px;color:#2b3b4e;line-height:1.6"></div>
       </div>
       <button class="btn btn-primary" onclick="applyScrapedData()">Apply selected</button>
+      <button class="btn btn-outline" style="margin-left:7px" onclick="crawlMarkChecked()">Mark checked, no changes</button>
     </div>
   </section>
 
   <!-- ══ SCRL LIST ══════════════════════════════════════════════════════ -->
+  <section class="screen" id="screen-crawl">
+    <div class="topbar">
+      <h1 style="margin-top:8px">Crawl websites</h1>
+      <div class="sub" id="cr-sub">&mdash;</div>
+    </div>
+    <div class="pagebody">
+      <div class="note" style="margin-bottom:13px">
+        Reads each company's website and lists what it found. Nothing is written to a company until you open it
+        and apply. A company leaves the queue once you have checked it, and returns after the number of months below.
+      </div>
+      <div class="card" style="margin-bottom:13px">
+        <div style="display:flex;flex-wrap:wrap;gap:11px;align-items:flex-end">
+          <div class="field" style="margin:0;width:120px">
+            <label class="fl" for="cr-n">Companies to run</label>
+            <input type="number" id="cr-n" min="1" max="200" oninput="crawlSetN(this.value)">
+          </div>
+          <div class="field" style="margin:0;width:170px">
+            <label class="fl" for="cr-months">Not checked in (months)</label>
+            <input type="number" id="cr-months" min="1" max="120" oninput="crawlSetMonths(this.value)">
+          </div>
+          <button class="btn btn-primary btn-sm" id="cr-run" onclick="crawlRun()">Run</button>
+          <button class="btn btn-outline btn-sm" id="cr-stop" onclick="crawlStop()" style="display:none">Stop after this one</button>
+          <span id="cr-progress" class="text-faint" style="font-size:12px;flex:999 1 200px;min-width:0;word-break:break-all"></span>
+        </div>
+      </div>
+      <div class="card">
+        <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:11px">
+          <button class="btn btn-outline btn-sm" id="cr-t-queue" onclick="crawlTab('queue')">Queue</button>
+          <button class="btn btn-outline btn-sm" id="cr-t-ran"   onclick="crawlTab('ran')">Ran</button>
+          <button class="btn btn-outline btn-sm" id="cr-t-fix"   onclick="crawlTab('fix')">Fix URL</button>
+        </div>
+        <div id="cr-rows"></div>
+      </div>
+    </div>
+  </section>
+
   <section class="screen" id="screen-scrlList">
     <div class="topbar">
       <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px">
@@ -1490,7 +1528,7 @@ function switchTab(prefix, tabId, btn) {
   }
 }
 
-const SCREENS = ['dashboard','search','company','scrapeReview','scrlList','scrlDetail','scrlOverview','report','mergeList','mergeDetail'];
+const SCREENS = ['dashboard','search','company','scrapeReview','scrlList','scrlDetail','scrlOverview','report','mergeList','mergeDetail','crawl'];
 
 function navigate(screen, params = {}, pushHistory = true) {
   if (pushHistory && state.screen && state.screen !== screen) state.navHistory.push(state.screen);
@@ -1499,11 +1537,11 @@ function navigate(screen, params = {}, pushHistory = true) {
     const el = document.getElementById('screen-' + s);
     if (el) el.classList.toggle('active', s === screen);
   });
-  ['dashboard','search','scrlList','mergeList'].forEach(s => {
+  ['dashboard','search','scrlList','mergeList','crawl'].forEach(s => {
     const el = document.getElementById('nav-' + s);
     if (el) el.classList.remove('active');
   });
-  const navKey = ({ company:'search', scrapeReview:'search',
+  const navKey = ({ company:'search', scrapeReview: state.crawlReturn ? 'crawl' : 'search',
                     scrlDetail:'scrlList', scrlOverview:'scrlList', report:'scrlList',
                     mergeDetail:'mergeList' })[screen] || screen;
   const navEl = document.getElementById('nav-' + navKey);
@@ -1520,6 +1558,7 @@ function navigate(screen, params = {}, pushHistory = true) {
   if (screen === 'report')        renderReport();
   if (screen === 'mergeList')     renderMergeList();
   if (screen === 'mergeDetail')   renderMergeDetail();
+  if (screen === 'crawl')         renderCrawl();
   renderAssessBand();
   if (screen === 'company')       renderAssessPanel();
 }
@@ -2545,7 +2584,7 @@ function renderCompany(company) {
    column names on Companies — if one is spelled differently the card says so
    rather than showing a silent dash, so a rename is obvious on screen. */
 function renderCrawlCard(c) {
-  const CRAWL_COLS = { date:'SiteFetchedDate', result:'SiteFetchResult', url:'SiteFetchedURL' };
+  const CRAWL_COLS = { date:'SiteAnalysedOn', result:'SiteFetchResult', url:'SiteFetchedURL' };
   const put = (elId, col, asLink) => {
     const el = document.getElementById(elId);
     if (!el) return;
@@ -3783,11 +3822,82 @@ function pickEmail(candidates, website) {
   return { chosen: keep.length ? keep[0].addr : '', all: rows };
 }
 
+/* The reading half of "Analyse website", with no screen attached. The single-company
+   flow and the Crawl screen both call it, so they cannot drift apart. It returns
+   { ok:true, row } or { ok:false, reason }, and throws only for a lapsed session. */
+async function analyseSite(c, terms, ui) {
+  ui = ui || {};
+  const reading = ui.reading || (() => {});
+  const stage   = ui.stage   || (() => {});
+  reading(c.Website);
+  const { text, contactText, emails, failures, loaded } = await gatherSiteText(c.Website, reading);
+  if (!text || text.length < MIN_USEFUL_CHARS) return { ok: false, reason: scrapeFailureReason(failures, loaded) };
+  stage('Summarising');
+  const prompt =
+    `You are reading the website of a UK manufacturer or engineering firm for a nuclear supply chain database.\n\n` +
+    `Write a description of what this company makes or does, for a supply chain analyst. Two or three sentences, ` +
+    `plain prose, no marketing language, no bullet points, no preamble. Say what they manufacture or supply and ` +
+    `for which sectors. If the text does not say what they make, reply with exactly: UNCLEAR\n\n` +
+    `WEBSITE TEXT:\n${text.slice(0, 14000)}`;
+  let overview = '';
+  try { overview = await wClaude(prompt, 600); } catch (e) { toast('Summary failed: ' + e.message, 'warning'); }
+  if (/^unclear$/i.test(overview.trim())) overview = '';
+
+  /* Capabilities, three passes — see the note above crawlProcessPatterns.
+     The process axis and the sentence scorer only nominate; the model call is
+     what decides, and it may only choose from the candidates handed to it. */
+  stage('Matching capabilities');
+  const procCaps   = crawlProcessCaps(text);
+  const litCaps    = matchVocabulary(text, state.capabilities);
+  const shortlist  = crawlSentenceShortlist(text);
+  const candidates = [...new Set([...procCaps, ...litCaps, ...shortlist.map(s => s[0])])]
+                       .slice(0, CRAWL_SHORTLIST_CAP);
+  const verdict = await crawlAdjudicateCaps(text, candidates);
+  const capEvidence = {};
+  for (const t of verdict.tags) if (t.evidence) capEvidence[t.name] = t.evidence;
+  /* Where the model could not be reached, the candidates are still worth
+     showing — but nothing has checked them, so the review screen says so
+     rather than presenting them as findings. */
+  const caps = verdict.ok ? verdict.tags.map(t => t.name) : candidates;
+
+  const ch = await wCompaniesHouse(str(c.Title));
+  /* Prefer the number already on the record — a name search can land on the
+     wrong firm, and the profile is only as good as the number it is given. */
+  const prof = await wChProfile(str(c.RegisteredNumber) || (ch && ch.number));
+
+  /* Addresses the Worker lifted out of mailto: hrefs, plus anything written
+     in plain sight on the contact pages or the rest of the site. */
+  const emailHits = pickEmail(
+    [...emails, ...((contactText + '\n' + text).match(EMAIL_RE) || [])],
+    c.Website);
+
+  const row = {
+    Name: '', Website: c.Website,
+    CHNumber: ch?.number || '', Address: ch?.address || '',
+    Postcode: ch?.postcode || '', Overview: overview,
+    chStatus: ch?.status || '', chTitle: ch?.title || '',
+    ChName: prof?.name || '', ChStatus: prof?.status || '',
+    ChRegAddress: prof?.regAddress || '', ChPrevNames: prof?.prevNames || '',
+    Email: emailHits.chosen, emailsFound: emailHits.all,
+    caps,  capEvidence, capsUnchecked: !verdict.ok, capsReason: verdict.reason,
+    coms:   matchVocabulary(text, state.commodities),
+    acreds: matchVocabulary(text, state.accreditations),
+    mkts:   matchVocabulary(text, state.markets),
+    certs:  extractMatches(text, CERT_RE),
+    capacity: extractMatches(text, CAPACITY_RE, 6),
+    terms:  findTerms(text, terms),
+    chars: text.length, contactChars: contactText.length,
+    pages: SUB_PAGES.length + CONTACT_PAGES.length, when: new Date().toISOString(),
+  };
+  return { ok: true, row };
+}
+
 async function startScrape() {
   const c = state.selectedCompany;
   if (!c?.ID) return;
   if (!str(c.Website)) { toast('No website on this record to analyse', 'warning'); return; }
 
+  state.crawlReturn = false;
   openScrape();
   if (!supaToken()) {
     await restoreSupaSession();
@@ -3803,13 +3913,14 @@ async function startScrape() {
       <p style="font-size:12px;color:var(--muted);margin-top:7px;word-break:break-all">${esc(u)}</p>`; };
 
   try {
-    step(c.Website);
-    const { text, contactText, emails, failures, loaded } = await gatherSiteText(c.Website, step);
-
-    if (!text || text.length < MIN_USEFUL_CHARS) {
+    const res = await analyseSite(c, terms, {
+      reading: step,
+      stage: label => { body.innerHTML = `<div class="spinner"></div><h2>${label}</h2>`; },
+    });
+    if (!res.ok) {
       body.innerHTML = `<h2>Nothing usable came back</h2>
         <p style="font-size:12.5px;color:#2b3b4e;line-height:1.6;margin-top:9px">
-          ${scrapeFailureReason(failures, loaded)}</p>
+          ${res.reason}</p>
         <div style="margin-top:13px;display:flex;gap:7px">
           <a class="btn btn-outline btn-sm" href="${esc(/^https?:/i.test(c.Website) ? c.Website : 'https://' + c.Website)}"
              target="_blank" rel="noopener">Open the site</a>
@@ -3818,63 +3929,7 @@ async function startScrape() {
       return;
     }
 
-    body.innerHTML = '<div class="spinner"></div><h2>Summarising</h2>';
-    const prompt =
-      `You are reading the website of a UK manufacturer or engineering firm for a nuclear supply chain database.\n\n` +
-      `Write a description of what this company makes or does, for a supply chain analyst. Two or three sentences, ` +
-      `plain prose, no marketing language, no bullet points, no preamble. Say what they manufacture or supply and ` +
-      `for which sectors. If the text does not say what they make, reply with exactly: UNCLEAR\n\n` +
-      `WEBSITE TEXT:\n${text.slice(0, 14000)}`;
-    let overview = '';
-    try { overview = await wClaude(prompt, 600); } catch (e) { toast('Summary failed: ' + e.message, 'warning'); }
-    if (/^unclear$/i.test(overview.trim())) overview = '';
-
-    /* Capabilities, three passes — see the note above crawlProcessPatterns.
-       The process axis and the sentence scorer only nominate; the model call is
-       what decides, and it may only choose from the candidates handed to it. */
-    body.innerHTML = '<div class="spinner"></div><h2>Matching capabilities</h2>';
-    const procCaps   = crawlProcessCaps(text);
-    const litCaps    = matchVocabulary(text, state.capabilities);
-    const shortlist  = crawlSentenceShortlist(text);
-    const candidates = [...new Set([...procCaps, ...litCaps, ...shortlist.map(s => s[0])])]
-                         .slice(0, CRAWL_SHORTLIST_CAP);
-    const verdict = await crawlAdjudicateCaps(text, candidates);
-    const capEvidence = {};
-    for (const t of verdict.tags) if (t.evidence) capEvidence[t.name] = t.evidence;
-    /* Where the model could not be reached, the candidates are still worth
-       showing — but nothing has checked them, so the review screen says so
-       rather than presenting them as findings. */
-    const caps = verdict.ok ? verdict.tags.map(t => t.name) : candidates;
-
-    const ch = await wCompaniesHouse(str(c.Title));
-    /* Prefer the number already on the record — a name search can land on the
-       wrong firm, and the profile is only as good as the number it is given. */
-    const prof = await wChProfile(str(c.RegisteredNumber) || (ch && ch.number));
-
-    /* Addresses the Worker lifted out of mailto: hrefs, plus anything written
-       in plain sight on the contact pages or the rest of the site. */
-    const emailHits = pickEmail(
-      [...emails, ...((contactText + '\n' + text).match(EMAIL_RE) || [])],
-      c.Website);
-
-    state.varScrapeRow = {
-      Name: '', Website: c.Website,
-      CHNumber: ch?.number || '', Address: ch?.address || '',
-      Postcode: ch?.postcode || '', Overview: overview,
-      chStatus: ch?.status || '', chTitle: ch?.title || '',
-      ChName: prof?.name || '', ChStatus: prof?.status || '',
-      ChRegAddress: prof?.regAddress || '', ChPrevNames: prof?.prevNames || '',
-      Email: emailHits.chosen, emailsFound: emailHits.all,
-      caps,  capEvidence, capsUnchecked: !verdict.ok, capsReason: verdict.reason,
-      coms:   matchVocabulary(text, state.commodities),
-      acreds: matchVocabulary(text, state.accreditations),
-      mkts:   matchVocabulary(text, state.markets),
-      certs:  extractMatches(text, CERT_RE),
-      capacity: extractMatches(text, CAPACITY_RE, 6),
-      terms:  findTerms(text, terms),
-      chars: text.length, contactChars: contactText.length,
-      pages: SUB_PAGES.length + CONTACT_PAGES.length, when: new Date().toISOString(),
-    };
+    state.varScrapeRow = res.row;
     state.scrapeAccept = {};
     try { sessionStorage.setItem('dv_scrape_' + c.ID, JSON.stringify(state.varScrapeRow)); } catch {}
     closeScrape();
@@ -3885,6 +3940,339 @@ async function startScrape() {
       <button class="btn btn-outline btn-sm" style="margin-top:13px" onclick="closeScrape()">Close</button>`;
   }
 }
+
+/* ══ CRAWL SCREEN — start ═══════════════════════════════════════════════════
+   The batch version of "Analyse website". Pick how many companies to run, let it
+   run, then open a company from the list and use the same review screen as ever.
+
+   What decides who is in the queue is SiteAnalysedOn on the Companies list, and
+   it is written when a company has been CHECKED (applied, or marked as checked),
+   not when the crawl ran. Results held only in this tab are lost when it closes,
+   so stamping at run time would drop a company from the queue with nothing saved.
+   A site the crawl could not read is stamped straight away, as Failed, together
+   with the address that failed (SiteFetchedURL). It stays on the Fix URL tab
+   until the Website on the record is changed, and then rejoins the queue.
+
+   Nothing here writes to a company's own fields or tags. Only the review screen
+   does that, and only for what you tick. */
+const crawl = {
+  n: 5, months: 12, tab: 'queue',
+  stamps: null,              // Map: item ID -> { on, result, url }
+  results: new Map(),        // item ID -> { row, at } analysed in this tab, not yet checked
+  running: false, stop: false, progress: '', hydrated: false,
+};
+try {
+  crawl.n      = Math.min(200, Math.max(1, parseInt(localStorage.getItem('dv_crawl_n'), 10) || 5));
+  crawl.months = Math.min(120, Math.max(1, parseInt(localStorage.getItem('dv_crawl_months'), 10) || 12));
+} catch {}
+
+function crawlPlain(s) { return String(s == null ? '' : s).replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(/\s+/g, ' ').trim(); }
+function crawlFlat(v) { return (v && typeof v === 'object' && v.Url) ? str(v.Url) : str(v); }
+function crawlWebsite(c) { return str(c && c.Website); }
+
+/* The address counts as changed on any edit at all: dropping "www." or moving to
+   https is exactly the sort of thing that fixes a site, so it must requeue. */
+function crawlSameUrl(a, b) {
+  const n = u => str(u).toLowerCase().replace(/\/+$/, '');
+  return n(a) !== '' && n(a) === n(b);
+}
+
+function crawlStamp(id) { return (crawl.stamps && crawl.stamps.get(String(id))) || { on: '', result: '', url: '' }; }
+function crawlSetStamp(id, body) {
+  if (!crawl.stamps) crawl.stamps = new Map();
+  crawl.stamps.set(String(id), { on: str(body.SiteAnalysedOn), result: str(body.SiteFetchResult), url: crawlFlat(body.SiteFetchedURL) });
+}
+
+async function crawlLoadStamps(force) {
+  if (crawl.stamps && !force) return;
+  const rows = await spGetAll('Companies', 'ID,SiteAnalysedOn,SiteFetchResult,SiteFetchedURL', '', 5000);
+  crawl.stamps = new Map(rows.map(r => [String(r.ID),
+    { on: str(r.SiteAnalysedOn), result: str(r.SiteFetchResult), url: crawlFlat(r.SiteFetchedURL) }]));
+}
+
+/* queue | ran | fix | ignored | checked | nosite | skip */
+function crawlClassify(c, now) {
+  const site = crawlWebsite(c);
+  if (!site) return 'nosite';
+  if (mgIsMerged(c) || c.Hidden === true || /^(true|yes)$/i.test(str(c.Hidden))) return 'skip';
+  const s = crawlStamp(c.ID);
+  const same = crawlSameUrl(site, s.url);
+  if (/^failed/i.test(s.result) && same) return 'fix';
+  if (/^ignored/i.test(s.result) && same) return 'ignored';
+  if (crawl.results.has(String(c.ID))) return 'ran';
+  /* A failure or an "ignored" recorded against an address that has since been
+     changed says nothing about the new one: treat the company as never checked. */
+  const stale = /^(failed|ignored)/i.test(s.result) && !same;
+  const on = stale ? 0 : (Date.parse(s.on) || 0);
+  if (on && on >= now - crawl.months * 30.44 * 864e5) return 'checked';
+  return 'queue';
+}
+
+function crawlBuckets() {
+  const now = Date.now();
+  const b = { queue: [], ran: [], fix: [], checked: 0, ignored: 0, nosite: 0 };
+  for (const c of state.companies) {
+    const k = crawlClassify(c, now);
+    if (k === 'queue') b.queue.push(c);
+    else if (k === 'ran') b.ran.push(c);
+    else if (k === 'fix') b.fix.push(c);
+    else if (k === 'checked') b.checked++;
+    else if (k === 'ignored') b.ignored++;
+    else if (k === 'nosite') b.nosite++;
+  }
+  /* Firms with no capability tags go first: that is where a crawl adds most. */
+  const bare = c => { const k = companyTagKey(c); return !(k && tagIndex.caps.get(k) && tagIndex.caps.get(k).size); };
+  const byName = (a, z) => str(a.Title).localeCompare(str(z.Title));
+  b.queue.sort((a, z) => (bare(a) ? 0 : 1) - (bare(z) ? 0 : 1) || byName(a, z));
+  b.ran.sort((a, z) => str((crawl.results.get(String(z.ID)) || {}).at).localeCompare(str((crawl.results.get(String(a.ID)) || {}).at)));
+  b.fix.sort(byName);
+  b.bare = bare;
+  return b;
+}
+
+/* A page refresh keeps session storage, so analyses from earlier in the tab's
+   life come back on the Ran tab, unless the company has been checked since. */
+function crawlHydrate() {
+  if (crawl.hydrated) return;
+  crawl.hydrated = true;
+  for (const c of state.companies) {
+    let raw = null;
+    try { raw = sessionStorage.getItem('dv_scrape_' + c.ID); } catch {}
+    if (!raw) continue;
+    try {
+      const row = JSON.parse(raw);
+      if (!row || !row.Website) continue;
+      if ((Date.parse(row.when) || 0) <= (Date.parse(crawlStamp(c.ID).on) || 0)) continue;
+      crawl.results.set(String(c.ID), { row, at: str(row.when) });
+    } catch {}
+  }
+}
+
+function crawlPaint() { if (state.screen === 'crawl') renderCrawl(); }
+function crawlTab(t) { crawl.tab = t; crawlPaint(); }
+function crawlSetN(v) {
+  crawl.n = Math.min(200, Math.max(1, parseInt(v, 10) || 1));
+  try { localStorage.setItem('dv_crawl_n', String(crawl.n)); } catch {}
+}
+function crawlSetMonths(v) {
+  crawl.months = Math.min(120, Math.max(1, parseInt(v, 10) || 12));
+  try { localStorage.setItem('dv_crawl_months', String(crawl.months)); } catch {}
+  crawlPaint();
+}
+function crawlStop() { crawl.stop = true; crawl.progress = 'Stopping after this one…'; crawlPaint(); }
+
+async function renderCrawl() {
+  const host = document.getElementById('cr-rows');
+  if (!host) return;
+  if (!(state.companies || []).length) { host.innerHTML = '<div class="empty-state">No companies loaded yet.</div>'; return; }
+  try {
+    await Promise.all([crawlLoadStamps(), loadJunctions()]);
+    await mgLoadArchive();
+  } catch (e) {
+    host.innerHTML = `<div class="note bad">Could not read the crawl columns on Companies: ${esc(e.message)}</div>`;
+    return;
+  }
+  if (state.screen !== 'crawl') return;
+  crawlHydrate();
+  const b = crawlBuckets();
+
+  document.getElementById('cr-sub').textContent =
+    `${b.queue.length.toLocaleString()} in the queue · ${b.ran.length} waiting for review · ` +
+    `${b.fix.length} need a new address · ${b.checked.toLocaleString()} checked in the last ${crawl.months} month${crawl.months === 1 ? '' : 's'} · ` +
+    `${b.nosite.toLocaleString()} have no website`;
+
+  const nEl = document.getElementById('cr-n'), mEl = document.getElementById('cr-months');
+  if (nEl && document.activeElement !== nEl) nEl.value = crawl.n;
+  if (mEl && document.activeElement !== mEl) mEl.value = crawl.months;
+  const run = document.getElementById('cr-run'), stop = document.getElementById('cr-stop');
+  if (run)  { run.disabled = crawl.running; run.textContent = crawl.running ? 'Running…' : 'Run'; }
+  if (stop) stop.style.display = crawl.running ? '' : 'none';
+  document.getElementById('cr-progress').textContent = crawl.progress;
+
+  [['queue', 'Queue', b.queue.length], ['ran', 'Ran', b.ran.length], ['fix', 'Fix URL', b.fix.length]].forEach(([k, label, n]) => {
+    const t = document.getElementById('cr-t-' + k);
+    if (!t) return;
+    t.textContent = `${label} · ${n.toLocaleString()}`;
+    t.style.background = (crawl.tab === k) ? '#10243a' : '';
+    t.style.color      = (crawl.tab === k) ? '#fff'    : '';
+  });
+
+  const LIMIT = 150;
+  const more = (n) => n > LIMIT ? `<div class="text-faint" style="padding:11px 0;font-size:12px">…and ${(n - LIMIT).toLocaleString()} more</div>` : '';
+  const rowBox = (inner) => `<div style="padding:11px 0;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start">${inner}</div>`;
+  const siteLink = c => { const w = crawlWebsite(c); const href = /^https?:/i.test(w) ? w : 'https://' + w;
+    return `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(w)}</a>`; };
+
+  if (crawl.tab === 'queue') {
+    if (!b.queue.length) { host.innerHTML = '<div class="empty-state">Nothing in the queue.</div>'; return; }
+    host.innerHTML = b.queue.slice(0, LIMIT).map((c, i) => {
+      const s = crawlStamp(c.ID);
+      const bare = b.bare(c);
+      return rowBox(`<div style="flex:999 1 auto;min-width:0">
+          <div style="font-size:13px;font-weight:600;color:#10243a">${esc(str(c.Title))}</div>
+          <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)}${s.on ? ' · last checked ' + esc(fmtDate(s.on)) : ''}</div>
+        </div>
+        ${i < crawl.n ? '<span class="pill info" style="flex:0 0 auto">next run</span>' : ''}
+        <span class="pill ${bare ? 'warn' : 'off'}" style="flex:0 0 auto">${bare ? 'no capability tags' : 'has capability tags'}</span>`);
+    }).join('') + more(b.queue.length);
+    return;
+  }
+
+  if (crawl.tab === 'ran') {
+    if (!b.ran.length) { host.innerHTML = '<div class="empty-state">Nothing waiting for review. Run a batch from the Queue.</div>'; return; }
+    host.innerHTML = b.ran.slice(0, LIMIT).map(c => {
+      const r = crawl.results.get(String(c.ID)).row;
+      const caps = r.caps || [];
+      const tagLine = caps.length
+        ? caps.slice(0, 6).map(n => `<span title="${esc((r.capEvidence || {})[n] || '')}">${esc(n)}</span>`).join('<span class="text-faint"> · </span>') + (caps.length > 6 ? '<span class="text-faint"> …</span>' : '')
+        : '<span class="text-faint">no capabilities found</span>';
+      const extra = (r.acreds || []).length + (r.coms || []).length + (r.mkts || []).length;
+      return rowBox(`<div style="flex:999 1 auto;min-width:0">
+          <div style="font-size:13px;font-weight:600;color:#10243a">${esc(str(c.Title))}</div>
+          <div style="font-size:12px;margin-top:3px;line-height:1.5">${tagLine}</div>
+          <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)}</div>
+        </div>
+        <span class="pill ${caps.length ? 'ok' : 'off'}" style="flex:0 0 auto">${caps.length} capabilit${caps.length === 1 ? 'y' : 'ies'}</span>
+        ${extra ? `<span class="pill off" style="flex:0 0 auto">${extra} other tag${extra === 1 ? '' : 's'}</span>` : ''}
+        ${r.Email ? '<span class="pill ok" style="flex:0 0 auto">email</span>' : ''}
+        ${r.capsUnchecked ? '<span class="pill warn" style="flex:0 0 auto">tags not verified</span>' : ''}
+        <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlOpen(${c.ID})">Review</button>`);
+    }).join('') + more(b.ran.length);
+    return;
+  }
+
+  /* Fix URL */
+  if (!b.fix.length) { host.innerHTML = '<div class="empty-state">No sites to fix.</div>'; return; }
+  host.innerHTML = '<div class="note" style="margin-bottom:11px">A site that fails here may only be blocking the crawler, so open it before changing anything. ' +
+      'Change the Website on the record and the company rejoins the queue by itself. Retry puts it straight back.</div>' +
+    b.fix.slice(0, LIMIT).map(c => {
+      const s = crawlStamp(c.ID);
+      return rowBox(`<div style="flex:999 1 auto;min-width:0">
+          <div style="font-size:13px;font-weight:600;color:#10243a">${esc(str(c.Title))}</div>
+          <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)} · ${esc(fmtDate(s.on))}</div>
+          <div style="font-size:12px;margin-top:3px;line-height:1.5;color:#2b3b4e">${esc(s.result.replace(/^failed:\s*/i, ''))}</div>
+        </div>
+        <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="openCompany(${c.ID})">Edit company</button>
+        <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlRetry(${c.ID})">Retry</button>
+        <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlLeave(${c.ID})">Leave alone</button>`);
+    }).join('') + more(b.fix.length);
+}
+
+async function crawlRun() {
+  if (crawl.running) return;
+  if (!supaToken()) {
+    await restoreSupaSession();
+    if (!supaToken()) { const ok = await promptSupaSignIn(); if (!ok) return; }
+  }
+  try { await Promise.all([crawlLoadStamps(true), loadJunctions()]); await mgLoadArchive(); }
+  catch (e) { toast('Could not read the crawl columns: ' + e.message, 'error'); return; }
+  crawlHydrate();
+  const batch = crawlBuckets().queue.slice(0, crawl.n);
+  if (!batch.length) { toast('Nothing in the queue', 'warning'); return; }
+
+  crawl.running = true; crawl.stop = false; crawl.tab = 'ran';
+  let done = 0, failed = 0, streak = 0, why = '';
+  try {
+    for (const c of batch) {
+      if (crawl.stop) break;
+      const tag = `${done + 1} of ${batch.length}: ${str(c.Title)}`;
+      crawl.progress = tag; crawlPaint();
+      let res;
+      try {
+        res = await analyseSite(c, '', {
+          reading: u => { crawl.progress = tag + ' — reading ' + u; crawlPaint(); },
+          stage:   l => { crawl.progress = tag + ' — ' + l.toLowerCase(); crawlPaint(); },
+        });
+      } catch (e) {
+        /* A session that has lapsed fails every company the same way. Stamping
+           them would send good sites to Fix URL, so stop instead. */
+        if (/session|sign.?in|unauthori[sz]ed/i.test(String(e.message))) { why = 'Sign-in lapsed, so the run stopped. Nothing was recorded for that company.'; toast(why, 'error'); break; }
+        res = { ok: false, reason: String(e.message || e) };
+      }
+      if (res.ok) {
+        streak = 0;
+        crawl.results.set(String(c.ID), { row: res.row, at: str(res.row.when) });
+        try { sessionStorage.setItem('dv_scrape_' + c.ID, JSON.stringify(res.row)); } catch {}
+      } else {
+        failed++; streak++;
+        const body = {
+          SiteAnalysedOn: new Date().toISOString(),
+          SiteFetchResult: ('Failed: ' + crawlPlain(res.reason)).slice(0, 250),
+          SiteFetchedURL: crawlWebsite(c).slice(0, 255),
+        };
+        try { await spPatch('Companies', c.ID, body); crawlSetStamp(c.ID, body); }
+        catch (e) { why = 'Could not record the failure for ' + str(c.Title) + ': ' + e.message; toast(why, 'error'); break; }
+      }
+      done++;
+      if (streak >= 5) { why = '5 in a row could not be read, so the run stopped in case the Worker is down.'; toast(why, 'warning'); break; }
+    }
+  } finally {
+    crawl.running = false;
+    crawl.progress = why || (crawl.stop ? `Stopped after ${done}.` : `Done: ${done} run, ${failed} could not be read.`);
+    crawlPaint();
+  }
+}
+
+async function crawlOpen(id) {
+  const hit = crawl.results.get(String(id));
+  if (!hit) return;
+  showLoading(true);
+  try {
+    const raw = await spFetch(`web/lists/getbytitle('Companies')/items(${id})`);
+    state.selectedCompany = normaliseCompany(raw);
+    state.varScrapeRow = hit.row;
+    state.scrapeAccept = {};
+    state.crawlReturn = true;
+    navigate('scrapeReview');
+  } catch (e) { toast('Failed to load company: ' + e.message, 'error'); }
+  showLoading(false);
+}
+
+/* Called when a company has been dealt with: applied, or marked as checked. */
+async function crawlStampChecked(c, result) {
+  if (!c || !c.ID) return;
+  const body = { SiteAnalysedOn: new Date().toISOString(), SiteFetchResult: result, SiteFetchedURL: crawlWebsite(c).slice(0, 255) };
+  try {
+    await spPatch('Companies', c.ID, body);
+    crawlSetStamp(c.ID, body);
+    crawl.results.delete(String(c.ID));
+  } catch (e) { toast('Could not record the check date: ' + e.message, 'warning'); }
+}
+
+function crawlAfterReview() {
+  if (state.crawlReturn) { state.crawlReturn = false; navigate('crawl'); }
+  else navigate('company', { company: state.selectedCompany });
+}
+function backFromReview() {
+  if (state.crawlReturn) { state.crawlReturn = false; navigate('crawl'); }
+  else backToCompany();
+}
+async function crawlMarkChecked() {
+  const c = state.selectedCompany;
+  if (!c || !c.ID) return;
+  showLoading(true);
+  try { await crawlStampChecked(c, 'OK'); } finally { showLoading(false); }
+  crawlAfterReview();
+}
+
+async function crawlClearStamp(id, body, msg) {
+  showLoading(true);
+  try {
+    await spPatch('Companies', id, body);
+    crawlSetStamp(id, body);
+    if (msg) toast(msg, 'success');
+  } catch (e) { toast('Error: ' + e.message, 'error'); }
+  showLoading(false);
+  crawlPaint();
+}
+function crawlRetry(id) {
+  return crawlClearStamp(id, { SiteAnalysedOn: null, SiteFetchResult: null, SiteFetchedURL: null }, 'Back in the queue');
+}
+function crawlLeave(id) {
+  const c = state.companies.find(x => x.ID === id);
+  return crawlClearStamp(id, { SiteAnalysedOn: new Date().toISOString(), SiteFetchResult: 'Ignored', SiteFetchedURL: crawlWebsite(c).slice(0, 255) }, 'Left alone until the website changes');
+}
+/* ══ CRAWL SCREEN — end ═══════════════════════════════════════════════════ */
 
 /* Terms to look for beyond the lists — the thing you actually want when
    working a SCRL: does this firm say "pressure vessel" anywhere, and in what
@@ -3989,6 +4377,8 @@ const TAG_GROUPS = [
 ];
 
 function renderScrapeReview() {
+  const back = document.getElementById('sr-back');
+  if (back) back.innerHTML = state.crawlReturn ? '&larr; Back to crawl' : '&larr; Back to company';
   const r = state.varScrapeRow || {};
   const c = state.selectedCompany || {};
   document.getElementById('sr-sub').textContent =
@@ -4187,7 +4577,8 @@ async function applyScrapedData() {
     }
     toast(`Applied${Object.keys(body).length ? ' ' + Object.keys(body).length + ' field' + (Object.keys(body).length !== 1 ? 's' : '') : ''}` +
           `${added ? (Object.keys(body).length ? ' and ' : ' ') + added + ' tag' + (added !== 1 ? 's' : '') : ''}`, 'success');
-    navigate('company', { company: state.selectedCompany });
+    await crawlStampChecked(state.selectedCompany, 'OK');
+    crawlAfterReview();
   } catch (e) { toast('Error: ' + e.message, 'error'); }
   showLoading(false);
 }
