@@ -3888,6 +3888,10 @@ async function analyseSite(c, terms, ui) {
     terms:  findTerms(text, terms),
     chars: text.length, contactChars: contactText.length,
     pages: SUB_PAGES.length + CONTACT_PAGES.length, when: new Date().toISOString(),
+    /* Which version of the matching produced this. The Crawl screen restores
+       analyses from session storage after a refresh, and one made by an older
+       matcher must not come back looking current. Bump it when matching changes. */
+    ver: 2,
   };
   return { ok: true, row };
 }
@@ -4041,7 +4045,7 @@ function crawlHydrate() {
     if (!raw) continue;
     try {
       const row = JSON.parse(raw);
-      if (!row || !row.Website) continue;
+      if (!row || !row.Website || row.ver !== 2) continue;   // older matcher: ignore, do not present as current
       if ((Date.parse(row.when) || 0) <= (Date.parse(crawlStamp(c.ID).on) || 0)) continue;
       crawl.results.set(String(c.ID), { row, at: str(row.when) });
     } catch {}
@@ -4109,7 +4113,7 @@ async function renderCrawl() {
       const s = crawlStamp(c.ID);
       const bare = b.bare(c);
       return rowBox(`<div style="flex:999 1 auto;min-width:0">
-          <div style="font-size:13px;font-weight:600;color:#10243a">${esc(str(c.Title))}</div>
+          <div style="font-size:13px;font-weight:600;color:#10243a;user-select:none" ondblclick="openCompany(${c.ID})" title="Double-click to open the company">${esc(str(c.Title))}</div>
           <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)}${s.on ? ' · last checked ' + esc(fmtDate(s.on)) : ''}</div>
         </div>
         ${i < crawl.n ? '<span class="pill info" style="flex:0 0 auto">next run</span>' : ''}
@@ -4128,7 +4132,7 @@ async function renderCrawl() {
         : '<span class="text-faint">no capabilities found</span>';
       const extra = (r.acreds || []).length + (r.coms || []).length + (r.mkts || []).length;
       return rowBox(`<div style="flex:999 1 auto;min-width:0">
-          <div style="font-size:13px;font-weight:600;color:#10243a">${esc(str(c.Title))}</div>
+          <div style="font-size:13px;font-weight:600;color:#10243a;user-select:none" ondblclick="openCompany(${c.ID})" title="Double-click to open the company">${esc(str(c.Title))}</div>
           <div style="font-size:12px;margin-top:3px;line-height:1.5">${tagLine}</div>
           <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)}</div>
         </div>
@@ -4148,7 +4152,7 @@ async function renderCrawl() {
     b.fix.slice(0, LIMIT).map(c => {
       const s = crawlStamp(c.ID);
       return rowBox(`<div style="flex:999 1 auto;min-width:0">
-          <div style="font-size:13px;font-weight:600;color:#10243a">${esc(str(c.Title))}</div>
+          <div style="font-size:13px;font-weight:600;color:#10243a;user-select:none" ondblclick="openCompany(${c.ID})" title="Double-click to open the company">${esc(str(c.Title))}</div>
           <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)} · ${esc(fmtDate(s.on))}</div>
           <div style="font-size:12px;margin-top:3px;line-height:1.5;color:#2b3b4e">${esc(s.result.replace(/^failed:\s*/i, ''))}</div>
         </div>
