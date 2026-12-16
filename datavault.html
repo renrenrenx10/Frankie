@@ -1410,7 +1410,7 @@ const state = {
   navHistory: [],
   companies: [], capabilities: [], commodities: [], accreditations: [], markets: [], counties: [], scrls: [],
   selectedCompany: null, selectedSCRL: null, selectedComponent: null, selectedSCRLCompanyRow: null,
-  varScrapeRow: null, scrapeAccept: {}, scrapeInterval: null, scrapePollCount: 0,
+  varScrapeRow: null, scrapeAccept: {}, scrapeRemove: {}, scrapeInterval: null, scrapePollCount: 0,
   companyCapabilities: [], companyCommodities: [], companyAccreditations: [], companyMarkets: [],
   scrlComponents: [], scrlCompanies: [], scrlCompanyComponents: [],
   pickerComponents: [],
@@ -3934,7 +3934,7 @@ async function startScrape() {
     }
 
     state.varScrapeRow = res.row;
-    state.scrapeAccept = {};
+    state.scrapeAccept = {}; state.scrapeRemove = {};
     try { sessionStorage.setItem('dv_scrape_' + c.ID, JSON.stringify(state.varScrapeRow)); } catch {}
     closeScrape();
     navigate('scrapeReview');
@@ -4225,7 +4225,7 @@ async function crawlOpen(id) {
     const raw = await spFetch(`web/lists/getbytitle('Companies')/items(${id})`);
     state.selectedCompany = normaliseCompany(raw);
     state.varScrapeRow = hit.row;
-    state.scrapeAccept = {};
+    state.scrapeAccept = {}; state.scrapeRemove = {};
     state.crawlReturn = true;
     navigate('scrapeReview');
   } catch (e) { toast('Failed to load company: ' + e.message, 'error'); }
@@ -4352,7 +4352,7 @@ function viewLastScrape() {
   try { raw = sessionStorage.getItem('dv_scrape_' + c.ID); } catch {}
   if (!raw) { toast('No analysis for this company yet in this session', 'warning'); return; }
   state.varScrapeRow = JSON.parse(raw);
-  state.scrapeAccept = {};
+  state.scrapeAccept = {}; state.scrapeRemove = {};
   navigate('scrapeReview');
 }
 
@@ -4475,9 +4475,15 @@ function renderScrapeReview() {
         : ''}
       ${unseen.length ? `<div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)">
           <div class="text-faint" style="font-size:11px;margin-bottom:4px">
-            On the record, not mentioned anywhere the scrape read:</div>
+            On the record, not mentioned anywhere the scrape read:${g.type === 'cap' ? ' <strong>click one to remove it when you press Apply</strong>' : ''}</div>
           <div style="display:flex;flex-wrap:wrap;gap:5px">` +
-          unseen.map(n => `<span class="pill warn" style="font-weight:400">${esc(n)}</span>`).join('') +
+          unseen.map(n => g.type === 'cap'
+            /* Capabilities only: click one to mark it for removal. Nothing is deleted
+               until Apply, and clicking again takes the mark off. */
+            ? `<button type="button" class="pill warn" data-name="${esc(n)}" onclick="toggleRemove(this)"
+                 style="font-weight:400;cursor:pointer;border:0;font-family:inherit"
+                 title="Click to remove this capability from the record when you press Apply">${esc(n)} &times;</button>`
+            : `<span class="pill warn" style="font-weight:400">${esc(n)}</span>`).join('') +
         `</div></div>` : ''}
     </div>`;
   }).join('') + (key ? '' :
@@ -4540,6 +4546,17 @@ function renderScrapeReview() {
                                             : 'Found by pattern, not matched to a list';
 }
 
+/* Mark or unmark a capability on the record for removal. Only recorded here;
+   applyScrapedData does the deleting. */
+function toggleRemove(el) {
+  const n = el.dataset.name;
+  const on = !state.scrapeRemove[n];
+  state.scrapeRemove[n] = on;
+  el.innerHTML = on ? `<s>${esc(n)}</s> &middot; will be removed` : `${esc(n)} &times;`;
+  el.style.background = on ? '#fde8e8' : '';
+  el.style.color = on ? '#9b1c1c' : '';
+}
+
 function toggleAccept(key, val) {
   state.scrapeAccept[key] = val;
   const row = document.getElementById('review-row-' + key);
@@ -4559,7 +4576,9 @@ async function applyScrapedData() {
   const tags = Object.keys(a).filter(k => a[k] && k.startsWith('tag:'))
     .map(k => { const [, type, ...rest] = k.split(':'); return { type, value: rest.join(':') }; });
 
-  if (!Object.keys(body).length && !tags.length) { toast('Nothing ticked', 'warning'); return; }
+  const removeNames = Object.keys(state.scrapeRemove || {}).filter(n => state.scrapeRemove[n]);
+
+  if (!Object.keys(body).length && !tags.length && !removeNames.length) { toast('Nothing ticked', 'warning'); return; }
 
   showLoading(true);
   try {
@@ -4568,6 +4587,19 @@ async function applyScrapedData() {
       state.selectedCompany = normaliseCompany({ ...c, ...body });
       const idx = state.companies.findIndex(x => x.ID === c.ID);
       if (idx >= 0) state.companies[idx] = normaliseCompany({ ...state.companies[idx], ...body });
+    }
+    let removed = 0;
+    if (removeNames.length) {
+      const key = companyTagKey(c);
+      if (!key) throw new Error('This company has no CompanyID, so its tags cannot be found.');
+      /* Read the rows afresh rather than trust what the page holds, so only rows
+         filed against this company can be deleted. */
+      const rows = await tagGet('cap', 'Company_Capabilities', 'ID,CapabilityName_Ref', key);
+      const gone = rows.filter(x => removeNames.includes(str(x.CapabilityName_Ref)));
+      for (const x of gone) { await spDelete('Company_Capabilities', x.ID); removed++; }
+      const set = tagIndex.caps.get(key);
+      if (set) removeNames.forEach(n => set.delete(n));
+      state.companyCapabilities = rows.filter(x => !gone.includes(x));
     }
     let added = 0;
     for (const t of tags) {
@@ -4580,7 +4612,8 @@ async function applyScrapedData() {
       added++;
     }
     toast(`Applied${Object.keys(body).length ? ' ' + Object.keys(body).length + ' field' + (Object.keys(body).length !== 1 ? 's' : '') : ''}` +
-          `${added ? (Object.keys(body).length ? ' and ' : ' ') + added + ' tag' + (added !== 1 ? 's' : '') : ''}`, 'success');
+          `${added ? (Object.keys(body).length ? ' and ' : ' ') + added + ' tag' + (added !== 1 ? 's' : '') : ''}` +
+          (removed ? ` · removed ${removed} tag${removed !== 1 ? 's' : ''}` : ''), 'success');
     await crawlStampChecked(state.selectedCompany, 'OK');
     crawlAfterReview();
   } catch (e) { toast('Error: ' + e.message, 'error'); }
