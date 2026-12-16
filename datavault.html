@@ -4227,6 +4227,14 @@ async function crawlOpen(id) {
     state.varScrapeRow = hit.row;
     state.scrapeAccept = {}; state.scrapeRemove = {};
     state.crawlReturn = true;
+    /* The review compares what the site says with what is on the record, and
+       "the record" is whatever these arrays hold. Opening a company from here does
+       not go through openCompany, which is what normally fills them, so without
+       this they still hold the previous company's tags. Clear them first so a
+       failed load shows nothing rather than someone else's. */
+    state.companyCapabilities = []; state.companyCommodities = [];
+    state.companyAccreditations = []; state.companyMarkets = [];
+    await Promise.all([loadCompanyCapsComs(), loadCompanyAccredsMkts()]);
     navigate('scrapeReview');
   } catch (e) { toast('Failed to load company: ' + e.message, 'error'); }
   showLoading(false);
