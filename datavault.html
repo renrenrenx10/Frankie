@@ -197,6 +197,16 @@ main { flex:1; min-width:0; overflow-y:auto; }
 .ragbtn.Red[aria-pressed="true"]   { background:var(--badbg);  border-color:#c0392b; }
 .ragbtn.Grey[aria-pressed="true"]  { background:#e4e9ef;       border-color:#8a97a8; }
 .chip.match { background:#e5f4fa; color:#15698c; font-weight:600; }
+/* Where a tag came from. A marker rather than a chip colour: Green/Amber/Red/
+   Grey are RAG on this page and .match is the assess-pane highlight, so a
+   fifth and sixth colour would leave a chip's colour ambiguous — and colour
+   cannot carry four sources legibly in any case. */
+.chip .src { font-size:9px; font-weight:700; letter-spacing:.04em; text-transform:uppercase;
+             padding:1px 4px; border-radius:6px; line-height:1.5; }
+.chip .src.assessed { background:#0b6b4f; color:#fff; }
+.chip .src.crawled  { color:#15698c; box-shadow:inset 0 0 0 1px #9ecbdd; }
+.chip .src.imported { background:#eef2f6; color:var(--muted); }
+.chip .src.portal   { background:#ece4fb; color:#543fa0; }
 
 table.tbl { width:100%; border-collapse:collapse; }
 .tbl th { padding:8px 10px; font-size:10px; letter-spacing:.08em; text-transform:uppercase;
@@ -2889,8 +2899,8 @@ async function loadCompanyCapsComs() {
   showLoading(true);
   try {
     const [caps, coms] = await Promise.all([
-      spGetAll('Company_Capabilities', 'ID,CapabilityName_Ref', `CompanyID_Ref eq ${key}`),
-      spGetAll('Company_Commodities',  'ID,CommodityName_Ref',  `CompanyID_Ref eq ${key}`),
+      tagGet('cap', 'Company_Capabilities', 'ID,CapabilityName_Ref', key),
+      tagGet('com', 'Company_Commodities',  'ID,CommodityName_Ref',  key),
     ]);
     state.companyCapabilities = caps;
     state.companyCommodities  = coms;
@@ -2914,8 +2924,8 @@ async function loadCompanyAccredsMkts() {
   showLoading(true);
   try {
     const [acreds, mkts] = await Promise.all([
-      spGetAll('Company_Accreditations', 'ID,AccreditationName_Ref', `CompanyID_Ref eq ${key}`),
-      spGetAll('Company_Markets',        'ID,MarketName_Ref',        `CompanyID_Ref eq ${key}`),
+      tagGet('acred', 'Company_Accreditations', 'ID,AccreditationName_Ref', key),
+      tagGet('mkt',   'Company_Markets',        'ID,MarketName_Ref',        key),
     ]);
     state.companyAccreditations = acreds;
     state.companyMarkets        = mkts;
@@ -2938,6 +2948,39 @@ function updateTagsHeading() {
   el.textContent = parts.length ? `Tags · ${parts.join(' · ')}` : 'Tags';
 }
 
+/* Which of the four tag lists carry Source / SourceRef / SourceDate.
+   Capabilities and Commodities got them with the assessment write-back;
+   Accreditations and Markets are being added in list settings. A $select or a
+   POST naming a column that is not there returns 400 and would take the whole
+   tag panel down, so each flag is cleared the first time its own list rejects
+   one and the call is retried bare. That way this works whichever order the
+   SharePoint change and this deploy land in, and says which list is behind. */
+const TAG_PROV_OK = { cap: true, com: true, acred: true, mkt: true };
+
+/* spFetch throws `SP <status>: <body>`. Scoped to the two calls below, where
+   everything else in the query is known-good, a 400 means the column. */
+function provMissing(e) { return /^SP 400\b/.test(str(e && e.message)); }
+
+async function tagGet(type, list, select, key) {
+  if (TAG_PROV_OK[type]) {
+    try { return await spGetAll(list, select + ',Source,SourceRef', `CompanyID_Ref eq ${key}`); }
+    catch (e) {
+      if (!provMissing(e)) throw e;
+      TAG_PROV_OK[type] = false;
+      console.warn(list + ' has no Source column yet \u2014 provenance markers are off for it this session.');
+    }
+  }
+  return spGetAll(list, select, `CompanyID_Ref eq ${key}`);
+}
+
+/* Blank Source reads as self-declared: the column default only applies at
+   creation, so the 9,514 capability rows that predate it carry nothing.
+   Self-declared gets no marker — it is the default state and badging every one
+   of those rows would be noise. The two worth seeing are Assessed, where
+   someone was paid to judge it against a real component, and Crawled, which is
+   a reading of a website and nothing more. */
+const TAG_SRC_MARK = { Assessed: 'assessed', Crawled: 'crawled', Imported: 'imported', Portal: 'portal' };
+
 function renderTagList(containerId, items, nameField, removeFn) {
   const el = document.getElementById(containerId);
   if (!el) return;
@@ -2948,8 +2991,12 @@ function renderTagList(containerId, items, nameField, removeFn) {
        capability-only without needing a second code path. */
     const nm  = str(i[nameField]);
     const hit = !!state.assessing && state.assessing.caps.includes(nm);
+    const srcName = str(i.Source);
+    const mark    = TAG_SRC_MARK[srcName] || '';
+    const srcRef  = str(i.SourceRef);
     return `<span class="chip${hit ? ' match' : ''}"${hit ? ' title="Also carried by firms already on the component being assessed"' : ''}>${esc(nm)}`
       + (hit ? ' <span style="opacity:.7;font-size:10px">matches component</span>' : '')
+      + (mark ? ` <span class="src ${mark}" title="${esc(srcName + (srcRef ? ' \u00b7 ' + srcRef : ''))}">${esc(mark)}</span>` : '')
       + `<button title="Remove" onclick="${removeFn}(${i.ID})">&times;</button></span>`;
   }).join('') + `</div>`;
 }
@@ -2967,7 +3014,7 @@ const TAG_LISTS = {
            idField:'MarketID_Ref',        lookup:() => state.markets,        reload:'accreds' },
 };
 
-async function addCompanyTag(type) {
+async function addCompanyTag(type, provenance) {
   const cfg = TAG_LISTS[type];
   if (!cfg) return;
   const key = companyTagKey(state.selectedCompany);
@@ -2981,13 +3028,32 @@ async function addCompanyTag(type) {
     // CompanyID_Ref is a Number column — unquoted, as v1 queries it.
     const existing = await spGetAll(cfg.list, 'ID', `CompanyID_Ref eq ${key} and ${cfg.field} eq '${value.replace(/'/g,"''")}'`);
     if (existing.length) { toast('Already on this company', 'warning'); showLoading(false); return; }
-    await spPost(cfg.list, {
+    const payload = {
       Title: `${key}-${value}`,
       CompanyID_Ref: key,
       [cfg.idField]: lookupItem.ID,
       CompanyName_Ref: state.selectedCompany.Title,
       [cfg.field]: value,
-    });
+    };
+    /* Provenance. Without it a crawled tag files under the column default,
+       Self-declared, and becomes indistinguishable from the firm's own claim
+       about itself — which is what every tag accepted off the website review
+       screen has quietly done until now. The assessment write-back sets its own
+       Source directly and does not come through here. */
+    if (provenance && provenance.source && TAG_PROV_OK[type]) {
+      payload.Source = provenance.source;
+      if (provenance.ref) payload.SourceRef = provenance.ref;
+      payload.SourceDate = new Date().toISOString();
+    }
+    try {
+      await spPost(cfg.list, payload);
+    } catch (e) {
+      if (!(provMissing(e) && payload.Source)) throw e;
+      TAG_PROV_OK[type] = false;
+      delete payload.Source; delete payload.SourceRef; delete payload.SourceDate;
+      await spPost(cfg.list, payload);
+      toast(cfg.list + ' has no Source column yet, so that tag is filed without provenance.', 'warning');
+    }
     // keep the session index in step so search agrees with the record
     const idxMap = { cap:tagIndex.caps, com:tagIndex.coms, acred:tagIndex.acreds, mkt:tagIndex.mkts }[type];
     let s = idxMap.get(key); if (!s) { s = new Set(); idxMap.set(key, s); }
@@ -3275,7 +3341,15 @@ async function wFetch(url) {
     throw e;
   }
   const d = await r.json().catch(() => null);
-  return (d && typeof d.text === 'string') ? d.text : '';
+  /* The Worker gained an `emails` array on 16 Dec 2026, harvested from mailto:
+     hrefs before it strips tags. Without that the addresses are gone by the time
+     this sees the page: <a href="mailto:...">Contact</a> arrives as the link text
+     alone, which is why the crawl could almost never fill Email. An older
+     deployment sends no such array, and that reads as none found. */
+  return {
+    text:   (d && typeof d.text === 'string') ? d.text : '',
+    emails: Array.isArray(d && d.emails) ? d.emails : [],
+  };
 }
 
 /* Which of the three it was. The home page is what decides: a 404 on
@@ -3454,34 +3528,259 @@ function extractMatches(text, re, cap = 12) {
    site is on these. */
 const SUB_PAGES = ['', '/about', '/about-us', '/capabilities', '/services', '/quality', '/accreditations'];
 
+/* Fetched before SUB_PAGES and kept in a bucket of their own.
+
+   First, because the gather below stops once the text passes 40,000 characters.
+   Appended instead, these would be skipped on exactly the verbose sites — the
+   ones most likely to have a contact page at all.
+
+   Apart, because contact-page boilerplate would otherwise eat into the 14,000
+   characters the description prompt gets, and a list of branch addresses says
+   nothing about what a firm makes. This text is read for an address only; it is
+   kept out of the description and out of capability matching. */
+const CONTACT_PAGES = ['/contact', '/contact-us'];
+
 async function gatherSiteText(website, onStep) {
   const base = /^https?:/i.test(website) ? website : 'https://' + website;
   let root;
   try { root = new URL(base); } catch { throw new Error('That website address is not valid'); }
   const seen = new Set();
   const parts = [];
+  const contactParts = [];
+  const emails = [];
   const failures = [];
   let loaded = 0;
-  for (const p of SUB_PAGES) {
+
+  const read = async (p, isContact) => {
     const u = root.origin + (p || root.pathname || '/');
-    if (seen.has(u)) continue;
+    if (seen.has(u)) return;
     seen.add(u);
     onStep && onStep(u);
-    let t = '';
-    try { t = await wFetch(u); loaded++; }
+    let d = null;
+    try { d = await wFetch(u); loaded++; }
     catch (e) {
       if (/session/i.test(e.message)) throw e;
+      /* A 404 on a contact page means nothing — CONTACT_PAGES is a guess at the
+         paths a site might use, the same as SUB_PAGES. isHome stays false for
+         them so scrapeFailureReason never blames the site for one. */
       /* status is the upstream's; httpStatus is the Worker's own, which is the
          same number except on a 502, where the Worker could not reach the site
          at all. Keeping both apart is what lets the message say which. */
       failures.push({ url: u, isHome: p === '', httpStatus: e.httpStatus || null,
                       status: e.httpStatus === 502 ? null : (e.httpStatus || null),
                       detail: e.detail || '' });
+      return;
     }
-    if (t && t.length >= MIN_USEFUL_CHARS) parts.push(t);
+    for (const a of (d.emails || [])) if (!emails.includes(a)) emails.push(a);
+    const t = d.text || '';
+    if (t && t.length >= MIN_USEFUL_CHARS) (isContact ? contactParts : parts).push(t);
+  };
+
+  for (const p of CONTACT_PAGES) await read(p, true);
+  for (const p of SUB_PAGES) {
+    await read(p, false);
     if (parts.join(' ').length > 40000) break;
   }
-  return { text: parts.join('\n\n'), failures, loaded };
+
+  return {
+    text: parts.join('\n\n'),
+    contactText: contactParts.join('\n\n'),
+    emails, failures, loaded,
+  };
+}
+
+/* ── Capability matching, three passes ────────────────────────────────────
+   matchVocabulary cannot do capabilities, and the measurement says so plainly.
+   Over the 247 real descriptions in the 18 Nov export it matched no capability
+   at all for 84% of them; only 21 of 295 names ever fired, and of the 250
+   multi-word names, 7. The reason is structural rather than fixable: the
+   vocabulary is a taxonomy, 37% of its names carry an '&' and 37% run to four
+   words or more ('Cable Supports Conduit Fixings Trays Trunking Ducting &
+   Splicers'), and a literal pattern needs the site to write the label verbatim.
+   No site does.
+
+   Checking the model's own description instead would be worse, not better: it
+   is two or three sentences distilled from 14,000 characters, so it holds
+   strictly less than the text it came from.
+
+   So three passes. The process axis finds what a literal pattern cannot, the
+   sentence scorer nominates candidates, and one model call decides which of
+   them the text actually supports and quotes the sentence that says so. The
+   model only ever chooses from a list it is handed, which keeps the constraint
+   that drove the original design: a name that is not in the Capabilities list
+   cannot be written as a junction row, so it must never be invented.
+
+   Commodities, accreditations and markets stay on matchVocabulary.
+   Accreditations in particular are written verbatim on a site — 'ISO 9001' is
+   'ISO 9001' — which is the one case a literal pattern handles well.          */
+
+/* AS_PROCESS_TERMS was written for a component's MfgMethods and Materials
+   fields, which hold controlled text. Over page prose its unanchored patterns
+   misfire badly: /cast/ hits 'Lancaster', 'Doncaster', 'broadcast' and
+   'forecast', so every firm with a Lancashire address would be offered
+   Materials Castings. Anchoring the front of each alternative to a word
+   boundary fixes that without touching the shared constant the Assess pane
+   depends on — \bcast still matches 'cast', 'casting' and 'castings'. */
+/* Cached on the function rather than in a top-level let: 88 top-level const/let
+   declarations in this file already carry the temporal-dead-zone exposure that
+   killed the company tabs on 16 Dec, and there is no reason to make it 89. */
+function crawlProcessPatterns() {
+  if (crawlProcessPatterns._re) return crawlProcessPatterns._re;
+  crawlProcessPatterns._re = AS_PROCESS_TERMS.map(([re, caps]) => {
+    const srcPat = re.source.split('|')
+      .map(s => /^[a-z]/i.test(s) ? '\\b' + s : s).join('|');
+    let out;
+    try { out = new RegExp(srcPat, 'i'); } catch { out = re; }
+    return [out, caps];
+  });
+  return crawlProcessPatterns._re;
+}
+
+function crawlProcessCaps(text) {
+  const known = new Set((state.capabilities || []).map(x => str(x.Title)));
+  const out = [];
+  for (const [re, caps] of crawlProcessPatterns()) {
+    if (!re.test(text)) continue;
+    for (const nm of caps) if (known.has(nm) && !out.includes(nm)) out.push(nm);
+  }
+  return out;
+}
+
+/* Stricter than AS_SUGG_MIN. There the input is a component title, two to four
+   controlled words; here it is a sentence of marketing prose, which gives the
+   overlap far more to land on by accident. */
+const CRAWL_SENT_MIN = 0.5;
+const CRAWL_SHORTLIST_CAP = 30;
+
+/* Scored a sentence at a time rather than over the whole document. asScore
+   divides by the shorter token list, so against 40,000 characters of text the
+   divisor is always the vocabulary entry and three incidental words anywhere on
+   the site would score a hit. A sentence bounds it, and it is the sentence we
+   want anyway — it is what gets quoted back as evidence. */
+function crawlSentenceShortlist(text) {
+  const vocab = (state.capabilities || [])
+    .map(x => ({ name: str(x.Title), toks: [...new Set(asTok(x.Title))] }))
+    .filter(v => v.name && v.toks.length);
+  if (!vocab.length) return [];
+  const best = new Map();
+  /* Split on terminators rather than a lookbehind: Safari did not support
+     lookbehind until 16.4, and a regex syntax error here would throw at parse
+     time and take the whole page down, not just this function. */
+  for (const s of String(text).split(/[.;:!?\n]+/)) {
+    const st = asTok(s);
+    if (st.length < 2) continue;
+    for (const v of vocab) {
+      const sc = asScore(st, v.toks);
+      if (sc < CRAWL_SENT_MIN) continue;
+      const prev = best.get(v.name);
+      if (!prev || sc > prev.score) best.set(v.name, { score: sc, sentence: s.trim().slice(0, 300) });
+    }
+  }
+  return [...best.entries()].sort((a, b) => b[1].score - a[1].score);
+}
+
+/* The pass that decides. Everything above only nominates — including the
+   process axis, which is a rule over controlled text and a guess over prose. */
+async function crawlAdjudicateCaps(text, names) {
+  if (!names.length) return { tags: [], ok: true, reason: '' };
+  const prompt =
+    'You are reading the website text of a UK manufacturer or engineering firm for a nuclear supply chain database.\n\n' +
+    'Below is a list of candidate capability names from our own taxonomy, then the website text.\n\n' +
+    'Return only the candidates the text genuinely supports as something THIS COMPANY DOES ITSELF. ' +
+    'Exclude a candidate where the text shows only:\n' +
+    '- a sector or market the company sells into, rather than a thing it makes\n' +
+    '- something it buys in, specifies, distributes or installs on another firm\u2019s behalf\n' +
+    '- something it tests, inspects or certifies for others, unless the candidate names that testing\n' +
+    '- a customer\u2019s product rather than the company\u2019s own work\n\n' +
+    'For each one you keep, quote the sentence from the website text that supports it, word for word.\n\n' +
+    'Reply with JSON and nothing else \u2014 no code fence, no preamble:\n' +
+    '{"tags":[{"name":"<candidate name, copied exactly>","evidence":"<one sentence, word for word from the text>"}]}\n' +
+    'Use the candidate names exactly as written below. Do not invent names. If none are supported, reply {"tags":[]}\n\n' +
+    'CANDIDATES:\n' + names.map(n => '- ' + n).join('\n') + '\n\n' +
+    'WEBSITE TEXT:\n' + String(text).slice(0, 14000);
+
+  let raw = '';
+  try { raw = await wClaude(prompt, 2000); }
+  catch (e) { return { tags: [], ok: false, reason: str(e.message) || 'the model call failed' }; }
+
+  let parsed = null;
+  try {
+    const m = raw.match(/\{[\s\S]*\}/);          // tolerate a stray fence or preamble
+    parsed = JSON.parse(m ? m[0] : raw);
+  } catch { return { tags: [], ok: false, reason: 'the model did not return usable JSON' }; }
+
+  const allowed = new Set(names);
+  const norm = v => String(v).toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const hay = norm(text);
+  const tags = [];
+  for (const t of (Array.isArray(parsed && parsed.tags) ? parsed.tags : [])) {
+    const nm = str(t && t.name);
+    /* The closed set, enforced here and not merely asked for in the prompt. */
+    if (!allowed.has(nm) || tags.some(x => x.name === nm)) continue;
+    /* Keep the tag, drop the quote if it is not actually in the page. A
+       fabricated sentence on the review screen is worse than no sentence,
+       because it reads as proof. */
+    let ev = str(t && t.evidence).trim();
+    if (ev) {
+      const probe = norm(ev).slice(0, 50);
+      if (!probe || !hay.includes(probe)) ev = '';
+    }
+    tags.push({ name: nm, evidence: ev });
+  }
+  return { tags, ok: true, reason: '' };
+}
+
+/* ── Email ────────────────────────────────────────────────────────────────
+   Two sources: the mailto: addresses the Worker harvests before stripping tags,
+   and anything written out in visible page text.
+
+   Which address is the question. A site offers several and the useful one is
+   the general enquiry box, not the one that reaches HR — and a footer very
+   often carries the web designer's address rather than the company's, so
+   anything on an unrelated domain is set aside rather than filed. Rejected
+   candidates are kept so the review screen can show what was passed over. */
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const EMAIL_JUNK = /^(?:no-?reply|donotreply|do-not-reply|privacy|gdpr|dpo|dataprotection|unsubscribe|careers|jobs|recruit|recruitment|hr|press|media|marketing|webmaster|postmaster|hostmaster|abuse|example|test|email|your)$/i;
+const EMAIL_PREFER = ['enquiries', 'enquiry', 'info', 'sales', 'contact', 'admin', 'office', 'reception', 'general', 'mail', 'hello'];
+
+function emailDomainKey(host) {
+  const h = str(host).toLowerCase().replace(/^www\./, '');
+  const label = h.split('.')[0] || '';
+  return { host: h, label: label.length >= 3 ? label : '' };
+}
+
+function pickEmail(candidates, website) {
+  let siteHost = '';
+  try {
+    siteHost = new URL(/^https?:/i.test(website) ? website : 'https://' + str(website)).hostname;
+  } catch { /* an unparseable website means no domain check, not no email */ }
+  const site = emailDomainKey(siteHost);
+
+  const seen = new Set();
+  const rows = [];
+  for (const cand of candidates) {
+    const addr = str(cand).toLowerCase().replace(/^mailto:/, '').replace(/[.,;:)]+$/, '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[a-z]{2,}$/.test(addr) || seen.has(addr)) continue;
+    seen.add(addr);
+    const at = addr.lastIndexOf('@');
+    const box = addr.slice(0, at), dom = addr.slice(at + 1);
+    /* Image and asset filenames read as addresses often enough to matter:
+       'logo@2x.png', 'sprite@3x.svg'. */
+    if (/\.(?:png|jpe?g|gif|svg|webp|css|js|ico)$/i.test(addr)) { rows.push({ addr, keep: false, why: 'not an address' }); continue; }
+    if (EMAIL_JUNK.test(box)) { rows.push({ addr, keep: false, why: 'role address' }); continue; }
+    const d = emailDomainKey(dom);
+    const own = !site.host
+      || d.host === site.host
+      || d.host.endsWith('.' + site.host)
+      || site.host.endsWith('.' + d.host)
+      || (!!site.label && d.label === site.label);   // firm.com against firm.co.uk
+    if (!own) { rows.push({ addr, keep: false, why: 'another domain' }); continue; }
+    const rank = EMAIL_PREFER.indexOf(box);
+    rows.push({ addr, keep: true, rank: rank === -1 ? 99 : rank });
+  }
+  const keep = rows.filter(r => r.keep)
+    .sort((a, b) => a.rank - b.rank || a.addr.length - b.addr.length || a.addr.localeCompare(b.addr));
+  return { chosen: keep.length ? keep[0].addr : '', all: rows };
 }
 
 async function startScrape() {
@@ -3505,7 +3804,7 @@ async function startScrape() {
 
   try {
     step(c.Website);
-    const { text, failures, loaded } = await gatherSiteText(c.Website, step);
+    const { text, contactText, emails, failures, loaded } = await gatherSiteText(c.Website, step);
 
     if (!text || text.length < MIN_USEFUL_CHARS) {
       body.innerHTML = `<h2>Nothing usable came back</h2>
@@ -3530,10 +3829,33 @@ async function startScrape() {
     try { overview = await wClaude(prompt, 600); } catch (e) { toast('Summary failed: ' + e.message, 'warning'); }
     if (/^unclear$/i.test(overview.trim())) overview = '';
 
+    /* Capabilities, three passes — see the note above crawlProcessPatterns.
+       The process axis and the sentence scorer only nominate; the model call is
+       what decides, and it may only choose from the candidates handed to it. */
+    body.innerHTML = '<div class="spinner"></div><h2>Matching capabilities</h2>';
+    const procCaps   = crawlProcessCaps(text);
+    const litCaps    = matchVocabulary(text, state.capabilities);
+    const shortlist  = crawlSentenceShortlist(text);
+    const candidates = [...new Set([...procCaps, ...litCaps, ...shortlist.map(s => s[0])])]
+                         .slice(0, CRAWL_SHORTLIST_CAP);
+    const verdict = await crawlAdjudicateCaps(text, candidates);
+    const capEvidence = {};
+    for (const t of verdict.tags) if (t.evidence) capEvidence[t.name] = t.evidence;
+    /* Where the model could not be reached, the candidates are still worth
+       showing — but nothing has checked them, so the review screen says so
+       rather than presenting them as findings. */
+    const caps = verdict.ok ? verdict.tags.map(t => t.name) : candidates;
+
     const ch = await wCompaniesHouse(str(c.Title));
     /* Prefer the number already on the record — a name search can land on the
        wrong firm, and the profile is only as good as the number it is given. */
     const prof = await wChProfile(str(c.RegisteredNumber) || (ch && ch.number));
+
+    /* Addresses the Worker lifted out of mailto: hrefs, plus anything written
+       in plain sight on the contact pages or the rest of the site. */
+    const emailHits = pickEmail(
+      [...emails, ...((contactText + '\n' + text).match(EMAIL_RE) || [])],
+      c.Website);
 
     state.varScrapeRow = {
       Name: '', Website: c.Website,
@@ -3542,14 +3864,16 @@ async function startScrape() {
       chStatus: ch?.status || '', chTitle: ch?.title || '',
       ChName: prof?.name || '', ChStatus: prof?.status || '',
       ChRegAddress: prof?.regAddress || '', ChPrevNames: prof?.prevNames || '',
-      caps:   matchVocabulary(text, state.capabilities),
+      Email: emailHits.chosen, emailsFound: emailHits.all,
+      caps,  capEvidence, capsUnchecked: !verdict.ok, capsReason: verdict.reason,
       coms:   matchVocabulary(text, state.commodities),
       acreds: matchVocabulary(text, state.accreditations),
       mkts:   matchVocabulary(text, state.markets),
       certs:  extractMatches(text, CERT_RE),
       capacity: extractMatches(text, CAPACITY_RE, 6),
       terms:  findTerms(text, terms),
-      chars: text.length, pages: SUB_PAGES.length, when: new Date().toISOString(),
+      chars: text.length, contactChars: contactText.length,
+      pages: SUB_PAGES.length + CONTACT_PAGES.length, when: new Date().toISOString(),
     };
     state.scrapeAccept = {};
     try { sessionStorage.setItem('dv_scrape_' + c.ID, JSON.stringify(state.varScrapeRow)); } catch {}
@@ -3643,6 +3967,9 @@ function viewLastScrape() {
 /* ── Review ───────────────────────────────────────────────────────────── */
 const SCRAPE_ROWS = [
   { key:'desc',     label:'What they do',       from:'Overview',  field:'field_10', current:c => c.QuickDescription },
+  /* field_7 already existed and was 10% filled — 415 of 4,003 records — while
+     2,544 carry a website and no address at all. Nothing has ever written it. */
+  { key:'email',    label:'Email',              from:'Email',     field:'field_7',  current:c => c.Email },
   { key:'ch',       label:'Companies House no', from:'CHNumber',  field:'field_8',  current:c => c.RegisteredNumber },
   { key:'address',  label:'Address',            from:'Address',   field:'field_25', current:c => c.Address },
   { key:'postcode', label:'Postcode',           from:'Postcode',  field:'field_4',  current:c => c.Postcode },
@@ -3706,7 +4033,15 @@ function renderScrapeReview() {
      own lists, so an accepted one can be written as a junction row. */
   const key = companyTagKey(c);
   let unseenTotal = 0;
-  document.getElementById('sr-tags').innerHTML = TAG_GROUPS.map(g => {
+  document.getElementById('sr-tags').innerHTML =
+    /* Said plainly rather than quietly degraded: these are the raw pattern and
+       word-overlap matches, which is the state the matcher used to be in. */
+    (r.capsUnchecked
+      ? `<div class="note warn" style="margin-bottom:11px"><strong>The capability candidates below have not been checked.</strong>
+           The model call that decides which of them the text actually supports did not come back${
+             r.capsReason ? ' \u2014 ' + esc(r.capsReason) : ''}. Read each one against the site before ticking it.</div>`
+      : '') +
+    TAG_GROUPS.map(g => {
     const found = (r[g.key] || []);
     const have = new Set((state[g.list] || []).map(x => str(x[{
       cap:'CapabilityName_Ref', com:'CommodityName_Ref',
@@ -3731,6 +4066,19 @@ function renderScrapeReview() {
                  ${state.scrapeAccept['tag:' + g.type + ':' + n] ? 'checked' : ''}
                  onchange="toggleAccept('tag:${g.type}:${jsAttr(n)}',this.checked)">${esc(n)}</label>`).join('') + `</div>`
         : `<span class="text-faint" style="font-size:11.5px">${found.length ? 'all already on the record' : 'none found'}</span>`}
+      ${/* The sentence the capability was taken from. This is the decision aid on
+           this screen — everything here is crawled by definition, so where it came
+           from says nothing; whether the site really says it is the whole question.
+           A quote that could not be found in the page text is dropped upstream, so
+           anything showing here was verified against the text. */''}
+      ${g.type === 'cap' && fresh.some(n => (r.capEvidence || {})[n])
+        ? `<div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)">
+             <div class="text-faint" style="font-size:11px;margin-bottom:4px">What the site said:</div>` +
+           fresh.filter(n => (r.capEvidence || {})[n]).map(n =>
+             `<div style="font-size:11.5px;color:#2b3b4e;line-height:1.55;margin:0 0 6px 4px;
+                padding-left:9px;border-left:2px solid var(--line)"><strong>${esc(n)}</strong><br>${esc((r.capEvidence || {})[n])}</div>`).join('') +
+          `</div>`
+        : ''}
       ${unseen.length ? `<div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)">
           <div class="text-faint" style="font-size:11px;margin-bottom:4px">
             On the record, not mentioned anywhere the scrape read:</div>
@@ -3774,6 +4122,18 @@ function renderScrapeReview() {
              padding-left:9px;border-left:2px solid var(--line)">${esc(h)}</div>`).join('')}
         </div>`).join('') +
      `</div>`);
+  /* What was found and what was passed over, because the interesting part of a
+     rejection is which one it was. */
+  const em = (r.emailsFound || []);
+  if (em.length) blocks.push(
+    `<div style="margin-bottom:11px"><strong>Addresses on the site</strong>
+      <div style="font-size:12px;color:#2b3b4e;line-height:1.8;margin-top:3px">` +
+      em.map(x => x.keep
+        ? `<span class="pill ok">kept</span> ${esc(x.addr)}`
+        : `<span class="pill off">${esc(x.why)}</span> ${esc(x.addr)}`).join('<br>') +
+      `</div><div class="text-faint" style="font-size:11px;margin-top:3px">
+        An address on a domain unrelated to the website is set aside \u2014 a footer usually
+        carries the web designer\u2019s address, not the company\u2019s.</div></div>`);
   if ((r.capacity || []).length) blocks.push(
     `<div style="margin-bottom:8px"><strong>Capacity statements</strong><br>
       <span style="font-size:12px;color:#2b3b4e;line-height:1.6">${esc(r.capacity.join(' · '))}</span>
@@ -3820,7 +4180,9 @@ async function applyScrapedData() {
       const sel = document.getElementById(TAG_LISTS[t.type].sel);
       if (!sel) continue;
       sel.value = t.value;
-      await addCompanyTag(t.type);     // one path for tag writes, keys and dedupe included
+      /* Marks the claim as a reading of a website rather than the firm's own
+         word for it. SourceDate is set inside addCompanyTag. */
+      await addCompanyTag(t.type, { source: 'Crawled', ref: str(r.Website) });
       added++;
     }
     toast(`Applied${Object.keys(body).length ? ' ' + Object.keys(body).length + ' field' + (Object.keys(body).length !== 1 ? 's' : '') : ''}` +
