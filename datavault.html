@@ -3685,6 +3685,19 @@ function crawlProcessCaps(text) {
   return out;
 }
 
+/* The same rule, but keeping the words that triggered it, so the review screen
+   can say why a capability was put forward. */
+function crawlProcessHits(text) {
+  const known = new Set((state.capabilities || []).map(x => str(x.Title)));
+  const out = {};
+  for (const [re, caps] of crawlProcessPatterns()) {
+    const m = String(text).match(re);
+    if (!m) continue;
+    for (const nm of caps) if (known.has(nm) && !(nm in out)) out[nm] = str(m[0]).trim().slice(0, 60);
+  }
+  return out;
+}
+
 /* Stricter than AS_SUGG_MIN. There the input is a component title, two to four
    controlled words; here it is a sentence of marketing prose, which gives the
    overlap far more to land on by accident. */
@@ -3859,6 +3872,17 @@ async function analyseSite(c, terms, ui) {
      showing — but nothing has checked them, so the review screen says so
      rather than presenting them as findings. */
   const caps = verdict.ok ? verdict.tags.map(t => t.name) : candidates;
+  /* Why each one was put forward, for the review screen. Three nominators, and a
+     capability can come from more than one: a process word on the site, the
+     capability's own name on the site, or a sentence that scored close to it. */
+  const procHits = crawlProcessHits(text);
+  const nearest = new Map(shortlist.map(s => [s[0], s[1] && s[1].sentence]));
+  const capWhy = {};
+  for (const n of caps) capWhy[n] = {
+    proc: procHits[n] || '',
+    lit: litCaps.includes(n),
+    sentence: str(nearest.get(n)),
+  };
 
   const ch = await wCompaniesHouse(str(c.Title));
   /* Prefer the number already on the record — a name search can land on the
@@ -3879,7 +3903,7 @@ async function analyseSite(c, terms, ui) {
     ChName: prof?.name || '', ChStatus: prof?.status || '',
     ChRegAddress: prof?.regAddress || '', ChPrevNames: prof?.prevNames || '',
     Email: emailHits.chosen, emailsFound: emailHits.all,
-    caps,  capEvidence, capsUnchecked: !verdict.ok, capsReason: verdict.reason,
+    caps,  capEvidence, capWhy, capsUnchecked: !verdict.ok, capsReason: verdict.reason,
     coms:   matchVocabulary(text, state.commodities),
     acreds: matchVocabulary(text, state.accreditations),
     mkts:   matchVocabulary(text, state.markets),
@@ -4388,6 +4412,25 @@ const TAG_GROUPS = [
   { key:'mkts',   label:'Markets',        type:'mkt',   list:'companyMarkets' },
 ];
 
+/* One line of reasoning per suggested capability. With a verified quote, the quote
+   is the reason. Without one the tag rests on the model's judgement alone, and
+   the screen says so, along with what made the code put it forward. */
+function crawlWhyHtml(n, r) {
+  const quote = (r.capEvidence || {})[n];
+  const box = 'font-size:11.5px;color:#2b3b4e;line-height:1.55;margin:0 0 6px 4px;padding-left:9px;border-left:2px solid ';
+  if (quote) return `<div style="${box}var(--line)"><strong>${esc(n)}</strong><br>${esc(quote)}</div>`;
+  const w = (r.capWhy || {})[n] || {};
+  const bits = [];
+  if (w.proc) bits.push(`the site mentions &ldquo;${esc(w.proc)}&rdquo;`);
+  if (w.lit) bits.push('the capability name itself appears on the site');
+  if (w.sentence) bits.push(`closest sentence: &ldquo;${esc(w.sentence)}&rdquo;`);
+  const lead = r.capsUnchecked
+    ? 'Not checked by the model.'
+    : 'No sentence could be matched back to the page. This is the model&rsquo;s judgement only.';
+  return `<div style="${box}#d9a441"><strong>${esc(n)}</strong><br>${lead} ` +
+    (bits.length ? 'Put forward because ' + bits.join('; ') + '.' : 'No reason was recorded for this one (analysed before reasons were kept).') + '</div>';
+}
+
 function renderScrapeReview() {
   const back = document.getElementById('sr-back');
   if (back) back.innerHTML = state.crawlReturn ? '&larr; Back to crawl' : '&larr; Back to company';
@@ -4473,12 +4516,10 @@ function renderScrapeReview() {
            from says nothing; whether the site really says it is the whole question.
            A quote that could not be found in the page text is dropped upstream, so
            anything showing here was verified against the text. */''}
-      ${g.type === 'cap' && fresh.some(n => (r.capEvidence || {})[n])
+      ${g.type === 'cap' && fresh.length
         ? `<div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)">
-             <div class="text-faint" style="font-size:11px;margin-bottom:4px">What the site said:</div>` +
-           fresh.filter(n => (r.capEvidence || {})[n]).map(n =>
-             `<div style="font-size:11.5px;color:#2b3b4e;line-height:1.55;margin:0 0 6px 4px;
-                padding-left:9px;border-left:2px solid var(--line)"><strong>${esc(n)}</strong><br>${esc((r.capEvidence || {})[n])}</div>`).join('') +
+             <div class="text-faint" style="font-size:11px;margin-bottom:4px">Why each one is suggested:</div>` +
+           fresh.map(n => crawlWhyHtml(n, r)).join('') +
           `</div>`
         : ''}
       ${unseen.length ? `<div style="margin-top:7px;padding-top:7px;border-top:1px dashed var(--line)">
