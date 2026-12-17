@@ -439,6 +439,7 @@ button.copill:hover { border-color:currentColor; }
         <div class="stat"><div class="n" id="stat-scrls">—</div><div class="l">SCRLs</div></div>
         <div class="stat"><div class="n" id="stat-caps">—</div><div class="l">Capabilities</div></div>
         <div class="stat"><div class="n" id="stat-noid">—</div><div class="l">Missing a CompanyID</div></div>
+        <div class="stat"><div class="n" id="stat-nocaps" style="color:#c0392b">—</div><div class="l">With no capabilities</div></div>
       </div>
       <div class="card">
         <h2 class="h2">Record completeness</h2>
@@ -446,6 +447,11 @@ button.copill:hover { border-color:currentColor; }
           Scored on the fields that make a record usable in an SCRL — address, Companies House number, what they do,
           website and postcode. Tags are scored on the company record itself, where they are loaded.</p>
         <div id="dash-complete"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px;margin-top:16px">
+        <div class="card"><h2 class="h2">Tag coverage</h2><div id="dash-tags"></div></div>
+        <div class="card"><h2 class="h2">Crawl progress</h2><div id="dash-crawl"></div></div>
+        <div class="card"><h2 class="h2">Data gaps</h2><div id="dash-gaps"></div></div>
       </div>
     </div>
   </section>
@@ -779,7 +785,7 @@ button.copill:hover { border-color:currentColor; }
         <div id="sr-extra" style="font-size:12.5px;color:#2b3b4e;line-height:1.6"></div>
       </div>
       <button class="btn btn-primary" onclick="applyScrapedData()">Apply selected</button>
-      <button class="btn btn-outline" style="margin-left:7px" onclick="crawlMarkChecked()">Mark checked, no changes</button>
+      <button class="btn btn-outline" id="sr-mark" style="margin-left:7px" onclick="crawlMarkChecked()">Mark checked, no changes</button>
     </div>
   </section>
 
@@ -813,6 +819,7 @@ button.copill:hover { border-color:currentColor; }
         <div style="display:flex;flex-wrap:wrap;gap:7px;margin-bottom:11px">
           <button class="btn btn-outline btn-sm" id="cr-t-queue" onclick="crawlTab('queue')">Queue</button>
           <button class="btn btn-outline btn-sm" id="cr-t-ran"   onclick="crawlTab('ran')">Ran</button>
+          <button class="btn btn-outline btn-sm" id="cr-t-none"  onclick="crawlTab('none')">No capabilities</button>
           <button class="btn btn-outline btn-sm" id="cr-t-fix"   onclick="crawlTab('fix')">Fix URL</button>
         </div>
         <div id="cr-rows"></div>
@@ -1849,6 +1856,86 @@ function populateSCRLDropdowns() {
 /* ══════════════════════════════════════════════════════════════════════════
    DASHBOARD
    ══════════════════════════════════════════════════════════════════════════ */
+/* ── dashboard blocks ────────────────────────────────────────────────────── */
+function dashBars(rows, total) {
+  total = total || 1;
+  return rows.map(b => `
+    <div style="margin-bottom:9px">
+      <div style="display:flex;font-size:12.5px;margin-bottom:3px">
+        <span style="flex:1">${esc(b.label)}</span>
+        <strong>${b.n.toLocaleString()}</strong>
+        <span class="text-faint" style="margin-left:7px;min-width:34px;text-align:right">${Math.round(b.n / total * 100)}%</span>
+      </div>
+      <div style="height:7px;border-radius:4px;background:#eef2f6;overflow:hidden">
+        <div style="height:100%;width:${(b.n / total * 100).toFixed(1)}%;background:${b.col}"></div>
+      </div>
+    </div>`).join('');
+}
+
+function paintDashTags() {
+  const el = document.getElementById('dash-tags');
+  if (!el) return;
+  if (!tagIndex.caps.size) {
+    el.innerHTML = '<div class="text-faint" style="font-size:12px">Tag data still loading\u2026</div>';
+    return;
+  }
+  const live = state.companies.filter(c => !mgIsMerged(c));
+  const cnt = (map, c) => { const k = companyTagKey(c); const t = k && map.get(k); return t ? t.size : 0; };
+  let nc = 0, nm = 0, na = 0, nk = 0, all = 0;
+  for (const c of live) {
+    const a = cnt(tagIndex.caps, c), b = cnt(tagIndex.coms, c), d = cnt(tagIndex.acreds, c), e = cnt(tagIndex.mkts, c);
+    if (!a) nc++; if (!b) nm++; if (!d) na++; if (!e) nk++;
+    if (a && b && d && e) all++;
+  }
+  const tile = document.getElementById('stat-nocaps');
+  if (tile) tile.textContent = nc.toLocaleString();
+  el.innerHTML = dashBars([
+    { label: 'No capabilities',   n: nc,  col: '#c0392b' },
+    { label: 'No commodities',    n: nm,  col: '#d98f0a' },
+    { label: 'No accreditations', n: na,  col: '#d98f0a' },
+    { label: 'No markets',        n: nk,  col: '#d98f0a' },
+    { label: 'Have all four',     n: all, col: '#0a7a5c' },
+  ], live.length);
+}
+
+function paintDashGaps() {
+  const el = document.getElementById('dash-gaps');
+  if (!el) return;
+  const live = state.companies.filter(c => !mgIsMerged(c));
+  const gap = test => live.filter(test).length;
+  el.innerHTML = dashBars([
+    { label: 'No website',                    n: gap(c => !str(c.Website).trim()),                      col: '#c0392b' },
+    { label: 'No Companies House number',     n: gap(c => !str(c.RegisteredNumber).trim()),             col: '#d98f0a' },
+    { label: 'Description missing or too short', n: gap(c => str(c.QuickDescription).length < DESC_MIN), col: '#d98f0a' },
+  ], live.length);
+}
+
+async function renderDashCrawl() {
+  const el = document.getElementById('dash-crawl');
+  if (!el) return;
+  el.innerHTML = '<div class="text-faint" style="font-size:12px">Reading the crawl columns\u2026</div>';
+  try {
+    await Promise.all([crawlLoadStamps(), loadJunctions()]);
+    await mgLoadArchive();
+  } catch (e) {
+    el.innerHTML = `<div class="note bad">Could not read the crawl columns on Companies: ${esc(e.message)}</div>`;
+    return;
+  }
+  if (state.screen !== 'dashboard') return;
+  crawlHydrate();
+  const b = crawlBuckets();
+  const live = state.companies.filter(c => !mgIsMerged(c));
+  el.innerHTML = dashBars([
+    { label: `Checked in the last ${crawl.months} month${crawl.months === 1 ? '' : 's'}`, n: b.checked, col: '#0a7a5c' },
+    { label: 'In the queue',            n: b.queue.length,                  col: '#2b7bb9' },
+    { label: 'Waiting for review',      n: b.ran.length + b.none.length,    col: '#d98f0a' },
+    { label: 'Need a new website address', n: b.fix.length,                 col: '#c0392b' },
+    { label: 'Left alone',              n: b.ignored,                       col: '#8895a5' },
+    { label: 'No website to crawl',     n: b.nosite,                        col: '#8895a5' },
+  ], live.length) +
+    '<p class="text-faint" style="font-size:11.5px;margin-top:9px;line-height:1.55">Counted the same way as the Crawl screen.</p>';
+}
+
 function renderDashboard() {
   /* An absorbed record stays in Companies so the merge can be undone, but it
      is not a company any more. The search has always dropped it; the dashboard
@@ -1887,6 +1974,13 @@ function renderDashboard() {
        ${tagsReady ? 'Tags included in the score.' : 'Tag data still loading — fields only for now.'}
        ${noId ? `<br><strong style="color:var(--warn)">${noId} companies have no CompanyID</strong>, so none of their tags can be found.` : ''}
      </p>`;
+
+  paintDashTags();
+  paintDashGaps();
+  renderDashCrawl();
+  /* Tags load in the background. If they were not in yet, paint again once they
+     are, but only if they really arrived, so a failed load cannot loop. */
+  if (!tagsReady) loadJunctions().then(() => { if (state.screen === 'dashboard' && tagIndex.caps.size) renderDashboard(); }).catch(() => {});
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
@@ -3911,7 +4005,7 @@ async function analyseSite(c, terms, ui) {
     capacity: extractMatches(text, CAPACITY_RE, 6),
     terms:  findTerms(text, terms),
     chars: text.length, contactChars: contactText.length,
-    pages: SUB_PAGES.length + CONTACT_PAGES.length, when: new Date().toISOString(),
+    pages: SUB_PAGES.length + CONTACT_PAGES.length, pagesRead: loaded, when: new Date().toISOString(),
     /* Which version of the matching produced this. The Crawl screen restores
        analyses from session storage after a refresh, and one made by an older
        matcher must not come back looking current. Bump it when matching changes. */
@@ -4038,11 +4132,13 @@ function crawlClassify(c, now) {
 
 function crawlBuckets() {
   const now = Date.now();
-  const b = { queue: [], ran: [], fix: [], checked: 0, ignored: 0, nosite: 0 };
+  const b = { queue: [], ran: [], none: [], fix: [], checked: 0, ignored: 0, nosite: 0 };
   for (const c of state.companies) {
     const k = crawlClassify(c, now);
     if (k === 'queue') b.queue.push(c);
-    else if (k === 'ran') b.ran.push(c);
+    /* A result with no capabilities gets a tab of its own: it needs a different
+       look from one that found something. */
+    else if (k === 'ran') ((crawl.results.get(String(c.ID)).row.caps || []).length ? b.ran : b.none).push(c);
     else if (k === 'fix') b.fix.push(c);
     else if (k === 'checked') b.checked++;
     else if (k === 'ignored') b.ignored++;
@@ -4053,6 +4149,7 @@ function crawlBuckets() {
   const byName = (a, z) => str(a.Title).localeCompare(str(z.Title));
   b.queue.sort((a, z) => (bare(a) ? 0 : 1) - (bare(z) ? 0 : 1) || byName(a, z));
   b.ran.sort((a, z) => str((crawl.results.get(String(z.ID)) || {}).at).localeCompare(str((crawl.results.get(String(a.ID)) || {}).at)));
+  b.none.sort((a, z) => str((crawl.results.get(String(z.ID)) || {}).at).localeCompare(str((crawl.results.get(String(a.ID)) || {}).at)));
   b.fix.sort(byName);
   b.bare = bare;
   return b;
@@ -4105,7 +4202,7 @@ async function renderCrawl() {
   const b = crawlBuckets();
 
   document.getElementById('cr-sub').textContent =
-    `${b.queue.length.toLocaleString()} in the queue · ${b.ran.length} waiting for review · ` +
+    `${b.queue.length.toLocaleString()} in the queue · ${b.ran.length + b.none.length} waiting for review · ` +
     `${b.fix.length} need a new address · ${b.checked.toLocaleString()} checked in the last ${crawl.months} month${crawl.months === 1 ? '' : 's'} · ` +
     `${b.nosite.toLocaleString()} have no website`;
 
@@ -4117,7 +4214,7 @@ async function renderCrawl() {
   if (stop) stop.style.display = crawl.running ? '' : 'none';
   document.getElementById('cr-progress').textContent = crawl.progress;
 
-  [['queue', 'Queue', b.queue.length], ['ran', 'Ran', b.ran.length], ['fix', 'Fix URL', b.fix.length]].forEach(([k, label, n]) => {
+  [['queue', 'Queue', b.queue.length], ['ran', 'Ran', b.ran.length], ['none', 'No capabilities', b.none.length], ['fix', 'Fix URL', b.fix.length]].forEach(([k, label, n]) => {
     const t = document.getElementById('cr-t-' + k);
     if (!t) return;
     t.textContent = `${label} · ${n.toLocaleString()}`;
@@ -4166,6 +4263,30 @@ async function renderCrawl() {
         ${r.capsUnchecked ? '<span class="pill warn" style="flex:0 0 auto">tags not verified</span>' : ''}
         <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlOpen(${c.ID})">Review</button>`);
     }).join('') + more(b.ran.length);
+    return;
+  }
+
+  if (crawl.tab === 'none') {
+    if (!b.none.length) { host.innerHTML = '<div class="empty-state">No results without capabilities.</div>'; return; }
+    host.innerHTML = '<div class="note" style="margin-bottom:11px">Nothing on these sites matched a capability. Check the text read before deciding: ' +
+        'very little usually means a thin or script-built site, plenty with no match means the matcher missed it, ' +
+        'and a consultancy or a shop may simply not make anything.</div>' +
+      b.none.slice(0, LIMIT).map(c => {
+        const r = crawl.results.get(String(c.ID)).row;
+        const extra = (r.acreds || []).length + (r.coms || []).length + (r.mkts || []).length;
+        const read = (r.pagesRead != null ? `${r.pagesRead} page${r.pagesRead === 1 ? '' : 's'} read \u00b7 ` : '') +
+                     `${Number(r.chars || 0).toLocaleString()} characters of text`;
+        const ov = str(r.Overview).trim();
+        return rowBox(`<div style="flex:999 1 auto;min-width:0">
+            <div style="font-size:13px;font-weight:600;color:#10243a;user-select:none" ondblclick="openCompany(${c.ID})" title="Double-click to open the company">${esc(str(c.Title))}</div>
+            <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)} · ${esc(read)}</div>
+            <div style="font-size:12px;margin-top:3px;line-height:1.5;color:#2b3b4e">${ov ? esc(ov.slice(0, 240)) + (ov.length > 240 ? '\u2026' : '') : '<span class="text-faint">The site gave no clear description of what they do.</span>'}</div>
+          </div>
+          ${extra ? `<span class="pill off" style="flex:0 0 auto">${extra} other tag${extra === 1 ? '' : 's'}</span>` : ''}
+          ${r.Email ? '<span class="pill ok" style="flex:0 0 auto">email</span>' : ''}
+          <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlOpen(${c.ID})">Review</button>
+          <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlLeave(${c.ID})">Leave alone</button>`);
+      }).join('') + more(b.none.length);
     return;
   }
 
@@ -4435,6 +4556,11 @@ function renderScrapeReview() {
   const back = document.getElementById('sr-back');
   if (back) back.innerHTML = state.crawlReturn ? '&larr; Back to crawl' : '&larr; Back to company';
   const r = state.varScrapeRow || {};
+  /* With nothing found, "checked" would keep the company out of the queue for
+     the whole window for a result that may only be a thin site or a miss. */
+  const mk = document.getElementById('sr-mark');
+  if (mk) mk.textContent = (state.crawlReturn && !(r.caps || []).length)
+    ? `Mark checked (skips it for ${crawl.months} month${crawl.months === 1 ? '' : 's'})` : 'Mark checked, no changes';
   const c = state.selectedCompany || {};
   document.getElementById('sr-sub').textContent =
     `${str(c.Title) || '—'} · ${r.chars ? r.chars.toLocaleString() + ' characters read' : 'no text'}` +
