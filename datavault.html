@@ -772,6 +772,7 @@ button.copill:hover { border-color:currentColor; }
     </div>
     <div class="pagebody">
       <div class="note" style="margin-bottom:13px">Tick only what you want to keep. Nothing is written until you apply.</div>
+      <div id="sr-namewarn"></div>
       <div class="card" style="margin-bottom:13px"><div id="sr-rows"></div></div>
       <div class="card" style="margin-bottom:13px">
         <h2 class="h2">Tags found on the site</h2>
@@ -786,6 +787,23 @@ button.copill:hover { border-color:currentColor; }
       </div>
       <button class="btn btn-primary" onclick="applyScrapedData()">Apply selected</button>
       <button class="btn btn-outline" id="sr-mark" style="margin-left:7px" onclick="crawlMarkChecked()">Mark checked, no changes</button>
+      <button class="btn btn-outline" style="margin-left:7px" onclick="crawlFlagToggle()">Flag for review</button>
+      <div id="sr-flag" class="card" style="display:none;margin-top:13px;max-width:640px">
+        <label class="fl" for="sr-flag-reason">What looks wrong</label>
+        <select id="sr-flag-reason" style="margin-bottom:9px">
+          <option>Website or email belongs to a different company</option>
+          <option>Companies House number looks wrong</option>
+          <option>Not trading or dormant</option>
+          <option>Other</option>
+        </select>
+        <label class="fl" for="sr-flag-note">Note (optional)</label>
+        <input type="text" id="sr-flag-note" maxlength="150" autocomplete="off" placeholder="What to check or fix" style="margin-bottom:11px">
+        <div style="display:flex;gap:7px">
+          <button class="btn btn-primary btn-sm" onclick="crawlFlagSave()">Save flag</button>
+          <button class="btn btn-outline btn-sm" onclick="crawlFlagToggle()">Cancel</button>
+        </div>
+        <p class="text-faint" style="font-size:11.5px;line-height:1.5;margin-top:9px">Nothing on this screen is applied. The company moves to the Issues tab on the Crawl screen until you clear the flag.</p>
+      </div>
     </div>
   </section>
 
@@ -820,6 +838,7 @@ button.copill:hover { border-color:currentColor; }
           <button class="btn btn-outline btn-sm" id="cr-t-queue" onclick="crawlTab('queue')">Queue</button>
           <button class="btn btn-outline btn-sm" id="cr-t-ran"   onclick="crawlTab('ran')">Ran</button>
           <button class="btn btn-outline btn-sm" id="cr-t-none"  onclick="crawlTab('none')">No capabilities</button>
+          <button class="btn btn-outline btn-sm" id="cr-t-issues" onclick="crawlTab('issues')">Issues</button>
           <button class="btn btn-outline btn-sm" id="cr-t-fix"   onclick="crawlTab('fix')">Fix URL</button>
         </div>
         <div id="cr-rows"></div>
@@ -1930,6 +1949,7 @@ async function renderDashCrawl() {
     { label: 'In the queue',            n: b.queue.length,                  col: '#2b7bb9' },
     { label: 'Waiting for review',      n: b.ran.length + b.none.length,    col: '#d98f0a' },
     { label: 'Need a new website address', n: b.fix.length,                 col: '#c0392b' },
+    { label: 'Flagged for review',      n: b.issues.length,                 col: '#c0392b' },
     { label: 'Left alone',              n: b.ignored,                       col: '#8895a5' },
     { label: 'No website to crawl',     n: b.nosite,                        col: '#8895a5' },
   ], live.length) +
@@ -3781,6 +3801,31 @@ function crawlProcessCaps(text) {
 
 /* The same rule, but keeping the words that triggered it, so the review screen
    can say why a capability was put forward. */
+/* Does the company's own name appear on the site it was filed against? A site
+   that never mentions it is the commonest sign the website on the record belongs
+   to a different firm. Only a warning: a trading name will trip it. Returns true,
+   false, or null when there was no usable name to compare. */
+const CRAWL_NAME_GENERIC = new Set(['ltd', 'limited', 'plc', 'llp', 'inc', 'co', 'company', 'the', 'group', 'holdings', 'uk', 'and']);
+function crawlNameOnSite(text, names, website) {
+  const norm = v => ' ' + String(v == null ? '' : v).toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+  const hay = norm(text);
+  const dom = String(website || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0].replace(/[^a-z0-9]/g, '');
+  let checked = 0;
+  for (const raw of names) {
+    const toks = norm(String(raw || '').replace(/\([^)]*\)/g, ' ')).trim().split(' ').filter(w => w && !/^\d+$/.test(w));
+    while (toks.length && CRAWL_NAME_GENERIC.has(toks[0])) toks.shift();
+    while (toks.length && CRAWL_NAME_GENERIC.has(toks[toks.length - 1])) toks.pop();
+    if (!toks.length) continue;
+    checked++;
+    /* The first three words, without a closing boundary, so "a b fan services" is
+       found in "a b fans". */
+    if (hay.includes(' ' + toks.slice(0, 3).join(' '))) return true;
+    if (toks[0].length >= 5 && dom.includes(toks[0])) return true;
+    if (toks.join('').length >= 5 && dom.includes(toks.join(''))) return true;
+  }
+  return checked ? false : null;
+}
+
 function crawlProcessHits(text) {
   const known = new Set((state.capabilities || []).map(x => str(x.Title)));
   const out = {};
@@ -3997,6 +4042,7 @@ async function analyseSite(c, terms, ui) {
     ChName: prof?.name || '', ChStatus: prof?.status || '',
     ChRegAddress: prof?.regAddress || '', ChPrevNames: prof?.prevNames || '',
     Email: emailHits.chosen, emailsFound: emailHits.all,
+    nameOnSite: crawlNameOnSite(text, [str(c.Title), ch && ch.title, prof && prof.name], c.Website),
     caps,  capEvidence, capWhy, capsUnchecked: !verdict.ok, capsReason: verdict.reason,
     coms:   matchVocabulary(text, state.commodities),
     acreds: matchVocabulary(text, state.accreditations),
@@ -4121,10 +4167,11 @@ function crawlClassify(c, now) {
   const same = crawlSameUrl(site, s.url);
   if (/^failed/i.test(s.result) && same) return 'fix';
   if (/^ignored/i.test(s.result) && same) return 'ignored';
+  if (/^flagged/i.test(s.result) && same) return 'issue';
   if (crawl.results.has(String(c.ID))) return 'ran';
   /* A failure or an "ignored" recorded against an address that has since been
      changed says nothing about the new one: treat the company as never checked. */
-  const stale = /^(failed|ignored)/i.test(s.result) && !same;
+  const stale = /^(failed|ignored|flagged)/i.test(s.result) && !same;
   const on = stale ? 0 : (Date.parse(s.on) || 0);
   if (on && on >= now - crawl.months * 30.44 * 864e5) return 'checked';
   return 'queue';
@@ -4132,7 +4179,7 @@ function crawlClassify(c, now) {
 
 function crawlBuckets() {
   const now = Date.now();
-  const b = { queue: [], ran: [], none: [], fix: [], checked: 0, ignored: 0, nosite: 0 };
+  const b = { queue: [], ran: [], none: [], issues: [], fix: [], checked: 0, ignored: 0, nosite: 0 };
   for (const c of state.companies) {
     const k = crawlClassify(c, now);
     if (k === 'queue') b.queue.push(c);
@@ -4140,6 +4187,7 @@ function crawlBuckets() {
        look from one that found something. */
     else if (k === 'ran') ((crawl.results.get(String(c.ID)).row.caps || []).length ? b.ran : b.none).push(c);
     else if (k === 'fix') b.fix.push(c);
+    else if (k === 'issue') b.issues.push(c);
     else if (k === 'checked') b.checked++;
     else if (k === 'ignored') b.ignored++;
     else if (k === 'nosite') b.nosite++;
@@ -4151,6 +4199,7 @@ function crawlBuckets() {
   b.ran.sort((a, z) => str((crawl.results.get(String(z.ID)) || {}).at).localeCompare(str((crawl.results.get(String(a.ID)) || {}).at)));
   b.none.sort((a, z) => str((crawl.results.get(String(z.ID)) || {}).at).localeCompare(str((crawl.results.get(String(a.ID)) || {}).at)));
   b.fix.sort(byName);
+  b.issues.sort((a, z) => str(crawlStamp(z.ID).on).localeCompare(str(crawlStamp(a.ID).on)));
   b.bare = bare;
   return b;
 }
@@ -4202,7 +4251,7 @@ async function renderCrawl() {
   const b = crawlBuckets();
 
   document.getElementById('cr-sub').textContent =
-    `${b.queue.length.toLocaleString()} in the queue · ${b.ran.length + b.none.length} waiting for review · ` +
+    `${b.queue.length.toLocaleString()} in the queue · ${b.ran.length + b.none.length} waiting for review · ${b.issues.length} flagged · ` +
     `${b.fix.length} need a new address · ${b.checked.toLocaleString()} checked in the last ${crawl.months} month${crawl.months === 1 ? '' : 's'} · ` +
     `${b.nosite.toLocaleString()} have no website`;
 
@@ -4214,7 +4263,7 @@ async function renderCrawl() {
   if (stop) stop.style.display = crawl.running ? '' : 'none';
   document.getElementById('cr-progress').textContent = crawl.progress;
 
-  [['queue', 'Queue', b.queue.length], ['ran', 'Ran', b.ran.length], ['none', 'No capabilities', b.none.length], ['fix', 'Fix URL', b.fix.length]].forEach(([k, label, n]) => {
+  [['queue', 'Queue', b.queue.length], ['ran', 'Ran', b.ran.length], ['none', 'No capabilities', b.none.length], ['issues', 'Issues', b.issues.length], ['fix', 'Fix URL', b.fix.length]].forEach(([k, label, n]) => {
     const t = document.getElementById('cr-t-' + k);
     if (!t) return;
     t.textContent = `${label} · ${n.toLocaleString()}`;
@@ -4259,6 +4308,7 @@ async function renderCrawl() {
         </div>
         <span class="pill ${caps.length ? 'ok' : 'off'}" style="flex:0 0 auto">${caps.length} capabilit${caps.length === 1 ? 'y' : 'ies'}</span>
         ${extra ? `<span class="pill off" style="flex:0 0 auto">${extra} other tag${extra === 1 ? '' : 's'}</span>` : ''}
+        ${r.nameOnSite === false ? '<span class="pill warn" style="flex:0 0 auto" title="The company name does not appear on its website">name not on site</span>' : ''}
         ${r.Email ? '<span class="pill ok" style="flex:0 0 auto">email</span>' : ''}
         ${r.capsUnchecked ? '<span class="pill warn" style="flex:0 0 auto">tags not verified</span>' : ''}
         <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlOpen(${c.ID})">Review</button>`);
@@ -4283,10 +4333,28 @@ async function renderCrawl() {
             <div style="font-size:12px;margin-top:3px;line-height:1.5;color:#2b3b4e">${ov ? esc(ov.slice(0, 240)) + (ov.length > 240 ? '\u2026' : '') : '<span class="text-faint">The site gave no clear description of what they do.</span>'}</div>
           </div>
           ${extra ? `<span class="pill off" style="flex:0 0 auto">${extra} other tag${extra === 1 ? '' : 's'}</span>` : ''}
-          ${r.Email ? '<span class="pill ok" style="flex:0 0 auto">email</span>' : ''}
+          ${r.nameOnSite === false ? '<span class="pill warn" style="flex:0 0 auto" title="The company name does not appear on its website">name not on site</span>' : ''}
+        ${r.Email ? '<span class="pill ok" style="flex:0 0 auto">email</span>' : ''}
           <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlOpen(${c.ID})">Review</button>
           <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlLeave(${c.ID})">Leave alone</button>`);
       }).join('') + more(b.none.length);
+    return;
+  }
+
+  if (crawl.tab === 'issues') {
+    if (!b.issues.length) { host.innerHTML = '<div class="empty-state">Nothing flagged.</div>'; return; }
+    host.innerHTML = '<div class="note" style="margin-bottom:11px">Companies you flagged while reviewing. They stay here until you clear the flag ' +
+        'or change the Website on the record.</div>' +
+      b.issues.slice(0, LIMIT).map(c => {
+        const s = crawlStamp(c.ID);
+        return rowBox(`<div style="flex:999 1 auto;min-width:0">
+            <div style="font-size:13px;font-weight:600;color:#10243a;user-select:none" ondblclick="openCompany(${c.ID})" title="Double-click to open the company">${esc(str(c.Title))}</div>
+            <div class="text-faint" style="font-size:11.5px;margin-top:3px">${siteLink(c)} · flagged ${esc(fmtDate(s.on))}</div>
+            <div style="font-size:12px;margin-top:3px;line-height:1.5;color:#2b3b4e">${esc(s.result.replace(/^flagged:\s*/i, ''))}</div>
+          </div>
+          <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="openCompany(${c.ID})">Edit company</button>
+          <button class="btn btn-outline btn-sm" style="flex:0 0 auto" onclick="crawlClearFlag(${c.ID})">Clear flag</button>`);
+      }).join('') + more(b.issues.length);
     return;
   }
 
@@ -4421,6 +4489,39 @@ async function crawlClearStamp(id, body, msg) {
   } catch (e) { toast('Error: ' + e.message, 'error'); }
   showLoading(false);
   crawlPaint();
+}
+function crawlClearFlag(id) {
+  return crawlClearStamp(id, { SiteAnalysedOn: null, SiteFetchResult: null, SiteFetchedURL: null }, 'Flag cleared. Back in the queue');
+}
+function crawlFlagToggle() {
+  const p = document.getElementById('sr-flag');
+  if (!p) return;
+  const opening = p.style.display === 'none';
+  p.style.display = opening ? '' : 'none';
+  if (opening) {
+    const sel = document.getElementById('sr-flag-reason');
+    if (sel) sel.selectedIndex = 0;
+    const n = document.getElementById('sr-flag-note');
+    if (n) n.focus();
+  }
+}
+async function crawlFlagSave() {
+  const c = state.selectedCompany;
+  if (!c || !c.ID) return;
+  const reason = str((document.getElementById('sr-flag-reason') || {}).value).trim() || 'Other';
+  const note = str((document.getElementById('sr-flag-note') || {}).value).trim();
+  /* SiteFetchResult is a plain text column, 255 characters at most. */
+  const result = ('Flagged: ' + reason + (note ? ' \u2014 ' + note : '')).slice(0, 250);
+  const body = { SiteAnalysedOn: new Date().toISOString(), SiteFetchResult: result, SiteFetchedURL: crawlWebsite(c).slice(0, 255) };
+  showLoading(true);
+  try {
+    await spPatch('Companies', c.ID, body);
+    crawlSetStamp(c.ID, body);
+    crawl.results.delete(String(c.ID));
+  } catch (e) { showLoading(false); toast('Could not flag it: ' + e.message, 'error'); return; }
+  showLoading(false);
+  toast('Flagged. It is on the Issues tab of the Crawl screen', 'success');
+  crawlAfterReview();
 }
 function crawlRetry(id) {
   return crawlClearStamp(id, { SiteAnalysedOn: null, SiteFetchResult: null, SiteFetchedURL: null }, 'Back in the queue');
@@ -4589,6 +4690,14 @@ function renderScrapeReview() {
   const r = state.varScrapeRow || {};
   /* With nothing found, "checked" would keep the company out of the queue for
      the whole window for a result that may only be a thin site or a miss. */
+  const fp = document.getElementById('sr-flag');
+  if (fp) { fp.style.display = 'none'; const fn = document.getElementById('sr-flag-note'); if (fn) fn.value = ''; }
+  const nw = document.getElementById('sr-namewarn');
+  if (nw) nw.innerHTML = r.nameOnSite === false
+    ? `<div class="note warn" style="margin-bottom:13px"><strong>${esc(str(state.selectedCompany && state.selectedCompany.Title))}</strong> does not appear anywhere on this site.
+         It may be a different company, or the site may trade under another name. Check before you apply anything, and use
+         <strong>Flag for review</strong> if it is the wrong firm.</div>`
+    : '';
   const mk = document.getElementById('sr-mark');
   if (mk) mk.textContent = (state.crawlReturn && !(r.caps || []).length)
     ? `Mark checked (skips it for ${crawl.months} month${crawl.months === 1 ? '' : 's'})` : 'Mark checked, no changes';
