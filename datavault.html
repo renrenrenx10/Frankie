@@ -3986,14 +3986,17 @@ async function analyseSite(c, terms, ui) {
   if (!text || text.length < MIN_USEFUL_CHARS) return { ok: false, reason: scrapeFailureReason(failures, loaded) };
   stage('Summarising');
   const prompt =
-    `You are reading the website of a UK manufacturer or engineering firm for a nuclear supply chain database.\n\n` +
-    `Write a description of what this company makes or does, for a supply chain analyst. Two or three sentences, ` +
-    `plain prose, no marketing language, no bullet points, no preamble. Say what they manufacture or supply and ` +
-    `for which sectors. If the text does not say what they make, reply with exactly: UNCLEAR\n\n` +
+    `You are reading the website of a UK company held in a nuclear supply chain database. It may be a manufacturer, ` +
+    `an engineering firm, or a services business such as IT, consultancy, training, testing or logistics.\n\n` +
+    `Write a description of what this company does, for a supply chain analyst. Two or three sentences, ` +
+    `plain prose, no marketing language, no bullet points, no preamble. Say what they make, supply or provide, and ` +
+    `for which sectors or customers where the text says so. Describe only what the text says. Reply with exactly ` +
+    `UNCLEAR only if the text gives no indication of what the company does.\n\n` +
     `WEBSITE TEXT:\n${text.slice(0, 14000)}`;
-  let overview = '';
-  try { overview = await wClaude(prompt, 600); } catch (e) { toast('Summary failed: ' + e.message, 'warning'); }
-  if (/^unclear$/i.test(overview.trim())) overview = '';
+  let overview = '', overviewWhy = '';
+  try { overview = await wClaude(prompt, 600); } catch (e) { overviewWhy = 'error'; toast('Summary failed: ' + e.message, 'warning'); }
+  if (/^unclear$/i.test(overview.trim())) { overview = ''; overviewWhy = 'unclear'; }
+  else if (!overview.trim() && !overviewWhy) overviewWhy = 'unclear';
 
   /* Capabilities, three passes — see the note above crawlProcessPatterns.
      The process axis and the sentence scorer only nominate; the model call is
@@ -4037,7 +4040,7 @@ async function analyseSite(c, terms, ui) {
   const row = {
     Name: '', Website: c.Website,
     CHNumber: ch?.number || '', Address: ch?.address || '',
-    Postcode: ch?.postcode || '', Overview: overview,
+    Postcode: ch?.postcode || '', Overview: overview, overviewWhy,
     chStatus: ch?.status || '', chTitle: ch?.title || '',
     ChName: prof?.name || '', ChStatus: prof?.status || '',
     ChRegAddress: prof?.regAddress || '', ChPrevNames: prof?.prevNames || '',
@@ -4715,7 +4718,8 @@ function renderScrapeReview() {
       <div style="flex:0 0 150px">
         <div style="font-size:12.5px;font-weight:600">${row.label}</div>
         <div class="text-faint mono" style="font-size:10.5px">${row.field}</div>
-        ${same ? '<span class="pill off">no change</span>' : (found ? '' : '<span class="pill off">nothing found</span>')}
+        ${same ? '<span class="pill off">no change</span>' : (found ? '' : '<span class="pill off">nothing found</span>' + (row.key === 'desc' && r.overviewWhy
+          ? `<div class="text-faint" style="font-size:10.5px;line-height:1.4;margin-top:4px">${r.overviewWhy === 'error' ? 'The summary call failed, so this was not checked' : 'The model could not tell from the site text'}</div>` : ''))}
       </div>
       <div style="flex:1 1 190px;min-width:160px">
         <label class="fl">On the record</label>
