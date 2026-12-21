@@ -340,10 +340,15 @@ function corsHeaders() {
  *                        Nothing more. Create a fresh read-only token rather
  *                        than reusing a deploy token.
  *   CF_ACCOUNT_ID      = optional override of the account tag below.
- *   CF_SITE_TAG        = optional override. This is the 32-hex value from the
- *                        data-cf-beacon attribute in the Web Analytics
- *                        snippet — NOT the siteTag in the dashboard URL,
- *                        which can point at a stale property.
+ *   CF_SITE_TAG        = optional override. This is the siteTag from the Web
+ *                        Analytics dashboard URL (…/web-analytics/overview?
+ *                        siteTag~in=XXXX) — NOT the token in the page's
+ *                        data-cf-beacon attribute. The two are different
+ *                        identifiers: the beacon token tells the beacon which
+ *                        property to post to, the siteTag is what the GraphQL
+ *                        filter below matches on. Using the beacon token here
+ *                        returns zero rows with no error, which is how this
+ *                        route silently reported 0 until 21 Dec 2026.
  *
  * NOTE ON PLANS: the GraphQL Analytics API may not be available on the free
  * plan. If it is not, Cloudflare's own error is passed straight through
@@ -366,7 +371,7 @@ async function handleCfAnalytics(member, url, env) {
   }
 
   const accountTag = env.CF_ACCOUNT_ID || 'df0052f39852f9536c1bc7ed7eecef52';
-  const siteTag    = env.CF_SITE_TAG   || 'dae355f52c8648e9b8a7c5ef1ffdc94c';
+  const siteTag    = env.CF_SITE_TAG   || 'acd1591213e94be39a3bc336ad204bf0';
 
   let days = parseInt(url.searchParams.get('days') || '30', 10);
   if (!Number.isFinite(days)) days = 30;
@@ -427,8 +432,33 @@ async function handleCfAnalytics(member, url, env) {
       }, 502);
     }
 
-    const acct = payload?.data?.viewer?.accounts?.[0] || {};
+    const accounts = payload?.data?.viewer?.accounts;
+
+    // An account the token cannot read comes back as an empty array rather
+    // than an error, and a siteTag that matches nothing comes back as an
+    // account with empty groups. Both used to fall through as a clean zero,
+    // which is indistinguishable on screen from "no traffic yet". Say which.
+    if (!Array.isArray(accounts) || !accounts.length) {
+      return reply({
+        error: 'Cloudflare returned no account for this token',
+        detail: 'CF_ANALYTICS_TOKEN cannot read account ' + accountTag +
+                ' — check it has Account → Account Analytics → Read.',
+        configured: true,
+      }, 502);
+    }
+
+    const acct = accounts[0] || {};
     const totals = (acct.totals || [])[0];
+
+    if (!totals && !(acct.byPath || []).length) {
+      return reply({
+        error: 'Cloudflare returned no data for this site',
+        detail: 'No Web Analytics rows matched siteTag ' + siteTag +
+                '. Check it against the siteTag in the Web Analytics ' +
+                'dashboard URL — it is not the data-cf-beacon token.',
+        configured: true,
+      }, 502);
+    }
 
     return reply({
       configured: true,
